@@ -1,0 +1,40 @@
+name: Build PS2 Launcher Aero ELF
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/ps2homebrew/ps2homebrew:main
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Generate internal English language files
+        run: |
+          python3 lang_compiler.py --make_header --base lng_tmpl/_base.yml include/lang_autogen.h
+          python3 lang_compiler.py --make_source --base lng_tmpl/_base.yml src/lang_internal.c
+
+      - name: Download lwNBD dependency
+        run: |
+          chmod +x ./download_lwNBD.sh
+          ./download_lwNBD.sh
+
+      - name: Compile PS2L.ELF
+        run: make clean all
+
+      - name: Verify PS2L.ELF artifact
+        run: ls -lh PS2L.ELF opl.elf
+
+      - name: Upload PS2L.ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: PS2L-Aero-ELF
+          path: |
+            PS2L.ELF
+            opl.elf
