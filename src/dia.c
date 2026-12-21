@@ -51,6 +51,14 @@ static int gDiaPS5IpFont = -1;
 
 static void diaDrawBoundingBox(int x, int y, int w, int h, int focus)
 {
+    if (gPS5Mode) {
+        u64 col = focus
+            ? GS_SETREG_RGBA(0x14, 0xC4, 0x9C, 0x3E)
+            : GS_SETREG_RGBA(0x0E, 0x96, 0xEC, 0x36);
+        rmDrawRoundedRect(x - 6, y - 2, w + 12, h + 10, 7, col);
+        return;
+    }
+
     u64 color = focus ? gTheme->selTextColor : gTheme->textColor;
 
     color |= GS_SETREG_RGBA(0, 0, 0, 0xFF);
@@ -1032,6 +1040,21 @@ static void diaDrawHint(int text_id)
     int x, y;
     char *text = _l(text_id);
 
+    if (gPS5Mode) {
+        int smallFont = thmGetPS5SmallFont();
+        int tw = rmUnScaleX(fntCalcDimensions(smallFont, text));
+        int bw = tw + 24;
+        if (bw > screenWidth - 68) bw = screenWidth - 68;
+        x = (screenWidth - bw) / 2;
+        y = screenHeight - 98;
+        thmDrawAeroGlassPanel(x, y, bw, 26, 10,
+                              GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x7A),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x2E);
+        fntRenderString(smallFont, screenWidth / 2, y + 13, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, text,
+                        AERO_FONT_RGBA(0x08, 0x42, 0x78, 0x80));
+        return;
+    }
+
     x = screenWidth - rmUnScaleX(fntCalcDimensions(gTheme->fonts[0], text)) - 10;
     y = gTheme->usedHeight - 62;
 
@@ -1044,6 +1067,8 @@ static void diaDrawHint(int text_id)
 /// sets width and height of the render into the parameters
 static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int haveFocus, int *w, int *h)
 {
+    int diaFont = gPS5Mode ? thmGetPS5SmallFont() : gTheme->fonts[0];
+
     // Don't draw controllable items that are not visible.
     if (!item->visible && item->type >= UI_LABEL)
         return;
@@ -1053,7 +1078,16 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
     // all texts are rendered up from the given point!
     u64 txtcol;
 
-    if (diaIsControllable(item))
+    if (gPS5Mode) {
+        if (selected && haveFocus)
+            txtcol = AERO_FONT_RGBA(0x06, 0x5E, 0x4C, 0x80);
+        else if (selected)
+            txtcol = AERO_FONT_RGBA(0x04, 0x4C, 0x9C, 0x80);
+        else if (diaIsControllable(item))
+            txtcol = AERO_FONT_RGBA(0x0C, 0x5E, 0x98, 0x80);
+        else
+            txtcol = AERO_FONT_RGBA(0x06, 0x2F, 0x5A, 0x80);
+    } else if (diaIsControllable(item))
         txtcol = gTheme->uiTextColor;
     else
         txtcol = gTheme->textColor;
@@ -1068,9 +1102,9 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
             // width is text length in pixels...
             const char *txt = diaGetLocalisedText(item->label.text, item->label.stringId);
             if (txt && strlen(txt))
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, txt, txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, txt, txtcol) - x;
             else
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
 
             break;
         }
@@ -1083,7 +1117,10 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
             // to ODD lines
             ypos &= ~1;
 
-            rmDrawLine(x, ypos, x + UI_BREAK_LEN, ypos, gColWhite);
+            if (gPS5Mode)
+                rmDrawLine(x, ypos, screenWidth - 52, ypos, GS_SETREG_RGBA(0x46, 0xB4, 0xEA, 0x54));
+            else
+                rmDrawLine(x, ypos, x + UI_BREAK_LEN, ypos, gColWhite);
             break;
         }
 
@@ -1106,7 +1143,7 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
 
         case UI_OK: {
             const char *txt = _l(_STR_OK);
-            *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, txt, txtcol) - x;
+            *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, txt, txtcol) - x;
             break;
         }
 
@@ -1114,15 +1151,15 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
             char tmp[10];
 
             snprintf(tmp, sizeof(tmp), "%d", item->intvalue.current);
-            *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, tmp, txtcol) - x;
+            *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, tmp, txtcol) - x;
             break;
         }
 
         case UI_STRING: {
             if (strlen(item->stringvalue.text))
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, item->stringvalue.text, txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, item->stringvalue.text, txtcol) - x;
             else
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
             break;
         }
 
@@ -1137,15 +1174,15 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
                     stars[i] = '*';
 
                 stars[i] = '\0';
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, stars, txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, stars, txtcol) - x;
             } else
-                *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
+                *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, _l(_STR_NOT_SET), txtcol) - x;
             break;
         }
 
         case UI_BOOL: {
             const char *txtval = _l((item->intvalue.current) ? _STR_ON : _STR_OFF);
-            *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, txtval, txtcol) - x;
+            *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, txtval, txtcol) - x;
             break;
         }
 
@@ -1155,7 +1192,7 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
             if (!tv)
                 tv = _l(_STR_NO_ITEMS);
 
-            *w = fntRenderString(gTheme->fonts[0], x, y, ALIGN_NONE, 0, 0, tv, txtcol) - x;
+            *w = fntRenderString(diaFont, x, y, ALIGN_NONE, 0, 0, tv, txtcol) - x;
             break;
         }
 
@@ -1201,10 +1238,17 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
 /// renders whole ui screen (for given dialog setup)
 void diaRenderUI(struct UIItem *ui, short inMenu, struct UIItem *cur, int haveFocus)
 {
-    guiDrawBGPlasma();
+    int x0 = gPS5Mode ? 48 : 20;
+    int y0 = gPS5Mode ? 32 : 20;
 
-    int x0 = 20;
-    int y0 = 20;
+    if (gPS5Mode) {
+        thmDrawAeroBackground();
+        thmDrawAeroGlassPanel(34, 22, screenWidth - 68, screenHeight - 96, 16,
+                              GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, 0x76),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x2E);
+    } else {
+        guiDrawBGPlasma();
+    }
 
     // render all items
     struct UIItem *rc = ui;
@@ -1245,14 +1289,26 @@ void diaRenderUI(struct UIItem *ui, short inMenu, struct UIItem *cur, int haveFo
         diaDrawHint(cur->hintId);
     }
 
-    int uiHints[2] = {_STR_SELECT, _STR_BACK};
-    int uiIcons[2] = {CIRCLE_ICON, CROSS_ICON};
-    int uiY = gTheme->usedHeight - 32;
-    int uiX = guiAlignSubMenuHints(2, uiHints, uiIcons, gTheme->fonts[0], 12, 2);
+    if (gPS5Mode) {
+        int footerY = screenHeight - 47;
+        int semiBoldFont = thmGetPS5SemiBoldFont();
+        thmDrawAeroGlassPanel(34, screenHeight - 66, screenWidth - 68, 38, 14,
+                              GS_SETREG_RGBA(0xE8, 0xF9, 0xFF, 0x6E),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x34);
+        thmDrawAeroIconAndText(gSelectButton == KEY_CIRCLE ? CIRCLE_ICON : CROSS_ICON, "Select", semiBoldFont, 54, footerY,
+                               AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+        thmDrawAeroRightIconAndText(gSelectButton == KEY_CIRCLE ? CROSS_ICON : CIRCLE_ICON, "Back", semiBoldFont, screenWidth - 54, footerY,
+                                    AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+    } else {
+        int uiHints[2] = {_STR_SELECT, _STR_BACK};
+        int uiIcons[2] = {CIRCLE_ICON, CROSS_ICON};
+        int uiY = gTheme->usedHeight - 32;
+        int uiX = guiAlignSubMenuHints(2, uiHints, uiIcons, gTheme->fonts[0], 12, 2);
 
-    uiX = guiDrawIconAndText(gSelectButton == KEY_CIRCLE ? uiIcons[0] : uiIcons[1], uiHints[0], gTheme->fonts[0], uiX, uiY, gTheme->textColor);
-    uiX += 12;
-    uiX = guiDrawIconAndText(gSelectButton == KEY_CIRCLE ? uiIcons[1] : uiIcons[0], uiHints[1], gTheme->fonts[0], uiX, uiY, gTheme->textColor);
+        uiX = guiDrawIconAndText(gSelectButton == KEY_CIRCLE ? uiIcons[0] : uiIcons[1], uiHints[0], gTheme->fonts[0], uiX, uiY, gTheme->textColor);
+        uiX += 12;
+        uiX = guiDrawIconAndText(gSelectButton == KEY_CIRCLE ? uiIcons[1] : uiIcons[0], uiHints[1], gTheme->fonts[0], uiX, uiY, gTheme->textColor);
+    }
 }
 
 /// sets the ui item value to the default again

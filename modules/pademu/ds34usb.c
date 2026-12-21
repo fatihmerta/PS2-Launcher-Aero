@@ -20,6 +20,10 @@
 #define MAX_PADS 4
 #define XBOX_VENDOR_MICROSOFT 0x045E
 #define XBOXUSB_INPUT_PACKET  0x20
+#define XBOX_PROTO_NONE       0
+#define XBOX_PROTO_ONE        1
+#define XBOX_PROTO_360        2
+#define XBOX_PROTO_360W       3
 
 static u8 output_01_report[] =
     {
@@ -52,6 +56,9 @@ static const u8 xboxone_power_on[] = {0x05, 0x20, 0x00, 0x01, 0x00};
 static const u8 xboxone_s_init[] = {0x05, 0x20, 0x00, 0x0F, 0x06};
 static const u8 xboxone_led_on[] = {0x0A, 0x20, 0x00, 0x03, 0x00, 0x01, 0x14};
 static const u8 xboxone_auth_done[] = {0x06, 0x20, 0x00, 0x02, 0x01, 0x00};
+static const u8 xbox360_led_p1[] = {0x01, 0x03, 0x06};
+static const u8 xbox360w_presence[] = {0x08, 0x00, 0x0F, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const u8 xbox360w_led_p1[] = {0x00, 0x00, 0x08, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
 static u8 rgbled_patterns[][2][3] =
     {
@@ -84,21 +91,83 @@ static void readReport(u8 *data, int pad);
 static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad);
 static void TransferWait(int sema);
 static void TransferWaitTimeout(int sema, u32 timeout_lo);
-static int xboxusb_is_input_packet(const u8 *data);
+static int xboxusb_is_input_packet(int pad, const u8 *data);
 static void xboxusb_poll_thread(void *arg);
 static void xboxusb_poll_cb(int resultCode, int bytes, void *arg);
 static int xboxusb_axis_to_ds2_centered(int pad, int axis, u8 low, u8 high, int invert);
 static void xboxusb_update_axis_center(int pad, const u8 *data);
 static void xboxusb_apply_buttons(const u8 *in, struct ds2report *out);
 static void xboxusb_translate_input(int pad, const u8 *in, struct ds2report *out);
-static int xboxusb_send_packet(int pad, const u8 *data, int len);
+static int xboxusb_send_packet(int pad, const u8 *data, int len, int setSeq);
 static int xboxusb_send_init(int pad);
 
 ds34usb_device ds34pad[MAX_PADS];
 
+static u8 xboxusb_detect_interface(UsbDeviceDescriptor *device, UsbConfigDescriptor *config, const u8 **outIntfPos)
+{
+    const u8 *cur;
+    const u8 *end;
+    const u8 *fallbackVendorIntf = NULL;
+
+    if (outIntfPos != NULL)
+        *outIntfPos = NULL;
+
+    if (device == NULL || config == NULL || config->wTotalLength < sizeof(UsbConfigDescriptor))
+        return XBOX_PROTO_NONE;
+
+    cur = (const u8 *)config;
+    end = cur + config->wTotalLength;
+
+    while (cur + 2 <= end) {
+        u8 dLen = cur[0];
+        u8 dType = cur[1];
+
+        if (dLen < 2 || cur + dLen > end)
+            break;
+
+        if (dType == USB_DT_INTERFACE && dLen >= sizeof(UsbInterfaceDescriptor)) {
+            const UsbInterfaceDescriptor *intf = (const UsbInterfaceDescriptor *)cur;
+            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x01) {
+                if (outIntfPos != NULL)
+                    *outIntfPos = cur;
+                return XBOX_PROTO_360;
+            }
+            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x81) {
+                if (outIntfPos != NULL)
+                    *outIntfPos = cur;
+                return XBOX_PROTO_360W;
+            }
+            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x47 && intf->bInterfaceProtocol == 0xD0) {
+                if (outIntfPos != NULL)
+                    *outIntfPos = cur;
+                return XBOX_PROTO_ONE;
+            }
+            if (device->idVendor == XBOX_VENDOR_MICROSOFT && intf->bInterfaceClass == 0xFF && fallbackVendorIntf == NULL) {
+                fallbackVendorIntf = cur;
+            }
+        }
+
+        cur += dLen;
+    }
+
+    if (device->idVendor == XBOX_VENDOR_MICROSOFT) {
+        if (outIntfPos != NULL)
+            *outIntfPos = fallbackVendorIntf;
+        if (device->idProduct == 0x0719 || device->idProduct == 0x0291 || device->idProduct == 0x02A9)
+            return XBOX_PROTO_360W;
+        if (device->idProduct == 0x028E || device->idProduct == 0x028F)
+            return XBOX_PROTO_360;
+        if (fallbackVendorIntf != NULL)
+            return XBOX_PROTO_ONE;
+    }
+
+    return XBOX_PROTO_NONE;
+}
+
 int usb_probe(int devId)
 {
     UsbDeviceDescriptor *device = NULL;
+    UsbConfigDescriptor *config = NULL;
 
     DPRINTF("DS34USB: probe: devId=%i\n", devId);
 
@@ -115,6 +184,10 @@ int usb_probe(int devId)
     if (device->idVendor == DS34_VID && (device->idProduct == DS3_PID || device->idProduct == DS4_PID || device->idProduct == DS4_PID_SLIM))
         return 1;
 
+    config = (UsbConfigDescriptor *)UsbGetDeviceStaticDescriptor(devId, device, USB_DT_CONFIG);
+    if (config != NULL && xboxusb_detect_interface(device, config, NULL) != XBOX_PROTO_NONE)
+        return 1;
+
     if (device->idVendor == XBOX_VENDOR_MICROSOFT)
         return 1;
 
@@ -128,6 +201,8 @@ int usb_connect(int devId)
     UsbConfigDescriptor *config;
     UsbInterfaceDescriptor *interface;
     UsbEndpointDescriptor *endpoint;
+    const u8 *xboxIntfPos = NULL;
+    u8 xboxProto = XBOX_PROTO_NONE;
 
     DPRINTF("DS34USB: connect: devId=%i\n", devId);
 
@@ -153,6 +228,8 @@ int usb_connect(int devId)
     ds34pad[pad].devId = devId;
     ds34pad[pad].vid = device->idVendor;
     ds34pad[pad].pid = device->idProduct;
+    ds34pad[pad].xbox_proto = XBOX_PROTO_NONE;
+    ds34pad[pad].xbox_pkt_size = MAX_BUFFER_SIZE;
 
     ds34pad[pad].status = DS34USB_STATE_AUTHORIZED;
 
@@ -160,46 +237,85 @@ int usb_connect(int devId)
 
     interface = (UsbInterfaceDescriptor *)((char *)config + config->bLength);
 
-    if (device->idVendor == XBOX_VENDOR_MICROSOFT) {
-        ds34pad[pad].type = XBOX_USB;
-        ds34pad[pad].analog_btn = 1;
-        xbox_axis_center_valid[pad] = 0;
-        epCount = interface->bNumEndpoints;
-    } else if (device->idProduct == DS3_PID) {
-        ds34pad[pad].type = DS3;
-        epCount = interface->bNumEndpoints - 1;
-    } else if (device->idProduct == GUITAR_HERO_PS3_PID) {
-        ds34pad[pad].type = GUITAR_GH;
-        epCount = interface->bNumEndpoints - 1;
-    } else if (device->idProduct == ROCK_BAND_PS3_PID) {
-        ds34pad[pad].type = GUITAR_RB;
-        epCount = interface->bNumEndpoints - 1;
-    } else {
-        ds34pad[pad].type = DS4;
-        epCount = 20; // ds4 v2 returns interface->bNumEndpoints as 0
+    if (!(device->idVendor == DS34_VID && (device->idProduct == DS3_PID || device->idProduct == DS4_PID || device->idProduct == DS4_PID_SLIM)) &&
+        !(device->idVendor == SONY_VID && (device->idProduct == GUITAR_HERO_PS3_PID || device->idProduct == ROCK_BAND_PS3_PID))) {
+        xboxProto = xboxusb_detect_interface(device, config, &xboxIntfPos);
     }
 
-    endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
+    if (xboxProto != XBOX_PROTO_NONE) {
+        const u8 *end = (const u8 *)config + config->wTotalLength;
+        const u8 *cur = xboxIntfPos != NULL ? (xboxIntfPos + xboxIntfPos[0]) : ((const u8 *)config + config->bLength);
 
-    do {
-        if (endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
-                ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Event endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].interruptEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+        ds34pad[pad].type = XBOX_USB;
+        ds34pad[pad].xbox_proto = xboxProto;
+        ds34pad[pad].analog_btn = 1;
+        xbox_axis_center_valid[pad] = 0;
+
+        while (cur + 2 <= end) {
+            u8 dLen = cur[0];
+            u8 dType = cur[1];
+            if (dLen < 2 || cur + dLen > end)
+                break;
+            if (dType == USB_DT_INTERFACE) {
+                if (xboxIntfPos != NULL)
+                    break;
+            } else if (dType == USB_DT_ENDPOINT && dLen >= sizeof(UsbEndpointDescriptor)) {
+                endpoint = (UsbEndpointDescriptor *)cur;
+                if ((endpoint->bmAttributes & 0x03) == USB_ENDPOINT_XFER_INT) {
+                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
+                        u16 maxPkt = endpoint->wMaxPacketSizeLB | ((u16)endpoint->wMaxPacketSizeHB << 8);
+                        ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
+                        ds34pad[pad].xbox_pkt_size = (maxPkt > 0 && maxPkt <= MAX_BUFFER_SIZE) ? (u8)maxPkt : MAX_BUFFER_SIZE;
+                    }
+                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                        ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    }
+                }
             }
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
-                ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Output endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].outEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
-            }
+            cur += dLen;
         }
 
-        endpoint = (UsbEndpointDescriptor *)((char *)endpoint + endpoint->bLength);
+        if (ds34pad[pad].interruptEndp < 0) {
+            usb_release(pad);
+            return 1;
+        }
+    } else {
+        if (device->idProduct == DS3_PID) {
+            ds34pad[pad].type = DS3;
+            epCount = interface->bNumEndpoints - 1;
+        } else if (device->idProduct == GUITAR_HERO_PS3_PID) {
+            ds34pad[pad].type = GUITAR_GH;
+            epCount = interface->bNumEndpoints - 1;
+        } else if (device->idProduct == ROCK_BAND_PS3_PID) {
+            ds34pad[pad].type = GUITAR_RB;
+            epCount = interface->bNumEndpoints - 1;
+        } else {
+            ds34pad[pad].type = DS4;
+            epCount = 20; // ds4 v2 returns interface->bNumEndpoints as 0
+        }
 
-    } while (epCount--);
+        endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
 
-    if (ds34pad[pad].interruptEndp < 0 || ds34pad[pad].outEndp < 0) {
-        usb_release(pad);
-        return 1;
+        do {
+            if (endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
+                    ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    DPRINTF("DS34USB: register Event endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].interruptEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+                }
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                    ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    DPRINTF("DS34USB: register Output endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].outEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+                }
+            }
+
+            endpoint = (UsbEndpointDescriptor *)((char *)endpoint + endpoint->bLength);
+
+        } while (epCount--);
+
+        if (ds34pad[pad].interruptEndp < 0 || ds34pad[pad].outEndp < 0) {
+            usb_release(pad);
+            return 1;
+        }
     }
 
     ds34pad[pad].status |= DS34USB_STATE_CONNECTED;
@@ -244,6 +360,8 @@ static void usb_release(int pad)
     ds34pad[pad].vid = 0;
     ds34pad[pad].pid = 0;
     ds34pad[pad].xbox_seq = 0;
+    ds34pad[pad].xbox_proto = XBOX_PROTO_NONE;
+    ds34pad[pad].xbox_pkt_size = MAX_BUFFER_SIZE;
     ds34pad[pad].status = DS34USB_STATE_DISCONNECTED;
     xbox_axis_center_valid[pad] = 0;
 
@@ -331,7 +449,7 @@ static void readReport(u8 *data, int pad_idx)
         padMacroPerform(&pad->ds2, report->PSButton);
     }
     if (pad->type == XBOX_USB) {
-        if (!xboxusb_is_input_packet(data))
+        if (!xboxusb_is_input_packet(pad_idx, data))
             return;
 
         if (!xbox_axis_center_valid[pad_idx])
@@ -425,8 +543,19 @@ static void readReport(u8 *data, int pad_idx)
     }
 }
 
-static int xboxusb_is_input_packet(const u8 *data)
+static int xboxusb_is_input_packet(int pad, const u8 *data)
 {
+    u8 proto = ds34pad[pad].xbox_proto;
+
+    if (proto == XBOX_PROTO_ONE)
+        return data[0] == XBOXUSB_INPUT_PACKET;
+
+    if (proto == XBOX_PROTO_360W)
+        return (data[0] & 0x08) == 0 && data[1] == 0x01;
+
+    if (data[0] == 0x00 && data[1] == 0x14)
+        return 1;
+
     return data[0] == XBOXUSB_INPUT_PACKET;
 }
 
@@ -436,7 +565,7 @@ static void xboxusb_poll_cb(int resultCode, int bytes, void *arg)
 
     xbox_poll_result = resultCode;
     WaitSema(ds34pad[pad].sema);
-    if (xbox_poll_result == USB_RC_OK && xboxusb_is_input_packet(xbox_poll_buf)) {
+    if (xbox_poll_result == USB_RC_OK && xboxusb_is_input_packet(pad, xbox_poll_buf)) {
         if (!xbox_axis_center_valid[pad])
             xboxusb_update_axis_center(pad, xbox_poll_buf);
         xboxusb_translate_input(pad, xbox_poll_buf, &ds34pad[pad].ds2);
@@ -446,6 +575,62 @@ static void xboxusb_poll_cb(int resultCode, int bytes, void *arg)
 
     xbox_poll_result = 1;
     xbox_poll_pending = 0;
+}
+
+static void xboxusb_apply_buttons_xinput360(const u8 *p, struct ds2report *out)
+{
+    u16 buttons = 0;
+    u8 lt = p[4];
+    u8 rt = p[5];
+
+    if (p[2] & 0x01)
+        buttons |= DS2ButtonUp;
+    if (p[2] & 0x02)
+        buttons |= DS2ButtonDown;
+    if (p[2] & 0x04)
+        buttons |= DS2ButtonLeft;
+    if (p[2] & 0x08)
+        buttons |= DS2ButtonRight;
+    if (p[2] & 0x10)
+        buttons |= DS2ButtonStart;
+    if (p[2] & 0x20)
+        buttons |= DS2ButtonSelect;
+    if (p[2] & 0x40)
+        buttons |= DS2ButtonL3;
+    if (p[2] & 0x80)
+        buttons |= DS2ButtonR3;
+
+    if (p[3] & 0x01)
+        buttons |= DS2ButtonL1;
+    if (p[3] & 0x02)
+        buttons |= DS2ButtonR1;
+    if (p[3] & 0x10)
+        buttons |= DS2ButtonCross;
+    if (p[3] & 0x20)
+        buttons |= DS2ButtonCircle;
+    if (p[3] & 0x40)
+        buttons |= DS2ButtonSquare;
+    if (p[3] & 0x80)
+        buttons |= DS2ButtonTriangle;
+
+    if (lt > 20)
+        buttons |= DS2ButtonL2;
+    if (rt > 20)
+        buttons |= DS2ButtonR2;
+
+    out->nButtonState = ~buttons;
+    out->PressureUp = (buttons & DS2ButtonUp) ? 0xFF : 0x00;
+    out->PressureDown = (buttons & DS2ButtonDown) ? 0xFF : 0x00;
+    out->PressureLeft = (buttons & DS2ButtonLeft) ? 0xFF : 0x00;
+    out->PressureRight = (buttons & DS2ButtonRight) ? 0xFF : 0x00;
+    out->PressureTriangle = (buttons & DS2ButtonTriangle) ? 0xFF : 0x00;
+    out->PressureCircle = (buttons & DS2ButtonCircle) ? 0xFF : 0x00;
+    out->PressureCross = (buttons & DS2ButtonCross) ? 0xFF : 0x00;
+    out->PressureSquare = (buttons & DS2ButtonSquare) ? 0xFF : 0x00;
+    out->PressureL1 = (buttons & DS2ButtonL1) ? 0xFF : 0x00;
+    out->PressureR1 = (buttons & DS2ButtonR1) ? 0xFF : 0x00;
+    out->PressureL2 = lt;
+    out->PressureR2 = rt;
 }
 
 static void xboxusb_apply_buttons(const u8 *in, struct ds2report *out)
@@ -511,11 +696,13 @@ static void xboxusb_poll_thread(void *arg)
     while (1) {
         if (!xbox_poll_pending) {
             for (pad = 0; pad < MAX_PADS; pad++) {
+                int reqLen;
                 if (ds34pad[pad].type != XBOX_USB || !(ds34pad[pad].status & DS34USB_STATE_CONFIGURED) || ds34pad[pad].interruptEndp < 0)
                     continue;
 
+                reqLen = (ds34pad[pad].xbox_pkt_size > 0 && ds34pad[pad].xbox_pkt_size <= MAX_BUFFER_SIZE) ? ds34pad[pad].xbox_pkt_size : MAX_BUFFER_SIZE;
                 xbox_poll_pending = 1;
-                ret = UsbInterruptTransfer(ds34pad[pad].interruptEndp, xbox_poll_buf, MAX_BUFFER_SIZE, xboxusb_poll_cb, (void *)pad);
+                ret = UsbInterruptTransfer(ds34pad[pad].interruptEndp, xbox_poll_buf, reqLen, xboxusb_poll_cb, (void *)pad);
                 if (ret != USB_RC_OK)
                     xbox_poll_pending = 0;
                 break;
@@ -530,10 +717,23 @@ static void xboxusb_update_axis_center(int pad, const u8 *data)
 {
     const u8 *in = data;
 
-    xbox_axis_center[pad][0] = (short)((in[11] << 8) | in[10]);
-    xbox_axis_center[pad][1] = (short)((in[13] << 8) | in[12]);
-    xbox_axis_center[pad][2] = (short)((in[15] << 8) | in[14]);
-    xbox_axis_center[pad][3] = (short)((in[17] << 8) | in[16]);
+    if (ds34pad[pad].xbox_proto == XBOX_PROTO_360W && (in[0] & 0x08) == 0 && in[1] == 0x01) {
+        in = data + 4;
+        xbox_axis_center[pad][0] = (short)((in[7] << 8) | in[6]);
+        xbox_axis_center[pad][1] = (short)((in[9] << 8) | in[8]);
+        xbox_axis_center[pad][2] = (short)((in[11] << 8) | in[10]);
+        xbox_axis_center[pad][3] = (short)((in[13] << 8) | in[12]);
+    } else if (in[0] == 0x00 && in[1] == 0x14) {
+        xbox_axis_center[pad][0] = (short)((in[7] << 8) | in[6]);
+        xbox_axis_center[pad][1] = (short)((in[9] << 8) | in[8]);
+        xbox_axis_center[pad][2] = (short)((in[11] << 8) | in[10]);
+        xbox_axis_center[pad][3] = (short)((in[13] << 8) | in[12]);
+    } else {
+        xbox_axis_center[pad][0] = (short)((in[11] << 8) | in[10]);
+        xbox_axis_center[pad][1] = (short)((in[13] << 8) | in[12]);
+        xbox_axis_center[pad][2] = (short)((in[15] << 8) | in[14]);
+        xbox_axis_center[pad][3] = (short)((in[17] << 8) | in[16]);
+    }
     xbox_axis_center_valid[pad] = 1;
 }
 
@@ -560,6 +760,25 @@ static int xboxusb_axis_to_ds2_centered(int pad, int axis, u8 low, u8 high, int 
 
 static void xboxusb_translate_input(int pad, const u8 *in, struct ds2report *out)
 {
+    if (ds34pad[pad].xbox_proto == XBOX_PROTO_360W && (in[0] & 0x08) == 0 && in[1] == 0x01) {
+        const u8 *p = in + 4;
+        xboxusb_apply_buttons_xinput360(p, out);
+        out->LeftStickX = xboxusb_axis_to_ds2_centered(pad, 0, p[6], p[7], 0);
+        out->LeftStickY = xboxusb_axis_to_ds2_centered(pad, 1, p[8], p[9], 1);
+        out->RightStickX = xboxusb_axis_to_ds2_centered(pad, 2, p[10], p[11], 0);
+        out->RightStickY = xboxusb_axis_to_ds2_centered(pad, 3, p[12], p[13], 1);
+        return;
+    }
+
+    if (in[0] == 0x00 && in[1] == 0x14) {
+        xboxusb_apply_buttons_xinput360(in, out);
+        out->LeftStickX = xboxusb_axis_to_ds2_centered(pad, 0, in[6], in[7], 0);
+        out->LeftStickY = xboxusb_axis_to_ds2_centered(pad, 1, in[8], in[9], 1);
+        out->RightStickX = xboxusb_axis_to_ds2_centered(pad, 2, in[10], in[11], 0);
+        out->RightStickY = xboxusb_axis_to_ds2_centered(pad, 3, in[12], in[13], 1);
+        return;
+    }
+
     xboxusb_apply_buttons(in, out);
     out->LeftStickX = xboxusb_axis_to_ds2_centered(pad, 0, in[10], in[11], 0);
     out->LeftStickY = xboxusb_axis_to_ds2_centered(pad, 1, in[12], in[13], 1);
@@ -567,7 +786,7 @@ static void xboxusb_translate_input(int pad, const u8 *in, struct ds2report *out
     out->RightStickY = xboxusb_axis_to_ds2_centered(pad, 3, in[16], in[17], 1);
 }
 
-static int xboxusb_send_packet(int pad, const u8 *data, int len)
+static int xboxusb_send_packet(int pad, const u8 *data, int len, int setSeq)
 {
     int ret;
 
@@ -577,7 +796,8 @@ static int xboxusb_send_packet(int pad, const u8 *data, int len)
     PollSema(ds34pad[pad].cmd_sema);
     mips_memset(usb_buf, 0, sizeof(usb_buf));
     mips_memcpy(usb_buf, data, len);
-    usb_buf[2] = ds34pad[pad].xbox_seq++;
+    if (setSeq && len > 2)
+        usb_buf[2] = ds34pad[pad].xbox_seq++;
 
     ret = UsbInterruptTransfer(ds34pad[pad].outEndp, usb_buf, len, usb_cmd_cb, (void *)pad);
     if (ret == USB_RC_OK)
@@ -591,14 +811,21 @@ static int xboxusb_send_init(int pad)
     if (ds34pad[pad].status & DS34USB_STATE_INIT_SENT)
         return 1;
 
-    if (!xboxusb_send_packet(pad, xboxone_power_on, sizeof(xboxone_power_on)))
-        return 0;
-    if (ds34pad[pad].pid == 0x02EA)
-        xboxusb_send_packet(pad, xboxone_s_init, sizeof(xboxone_s_init));
-    if (!xboxusb_send_packet(pad, xboxone_led_on, sizeof(xboxone_led_on)))
-        return 0;
-    if (!xboxusb_send_packet(pad, xboxone_auth_done, sizeof(xboxone_auth_done)))
-        return 0;
+    if (ds34pad[pad].xbox_proto == XBOX_PROTO_ONE) {
+        if (!xboxusb_send_packet(pad, xboxone_power_on, sizeof(xboxone_power_on), 1))
+            return 0;
+        if (ds34pad[pad].pid == 0x02EA)
+            xboxusb_send_packet(pad, xboxone_s_init, sizeof(xboxone_s_init), 1);
+        if (!xboxusb_send_packet(pad, xboxone_led_on, sizeof(xboxone_led_on), 1))
+            return 0;
+        if (!xboxusb_send_packet(pad, xboxone_auth_done, sizeof(xboxone_auth_done), 1))
+            return 0;
+    } else if (ds34pad[pad].xbox_proto == XBOX_PROTO_360) {
+        xboxusb_send_packet(pad, xbox360_led_p1, sizeof(xbox360_led_p1), 0);
+    } else if (ds34pad[pad].xbox_proto == XBOX_PROTO_360W) {
+        xboxusb_send_packet(pad, xbox360w_presence, sizeof(xbox360w_presence), 0);
+        xboxusb_send_packet(pad, xbox360w_led_p1, sizeof(xbox360w_led_p1), 0);
+    }
 
     ds34pad[pad].status |= DS34USB_STATE_INIT_SENT;
     return 1;
@@ -812,6 +1039,8 @@ int ds34usb_init(u8 pads, u8 options)
         ds34pad[pad].vid = 0;
         ds34pad[pad].pid = 0;
         ds34pad[pad].xbox_seq = 0;
+        ds34pad[pad].xbox_proto = XBOX_PROTO_NONE;
+        ds34pad[pad].xbox_pkt_size = MAX_BUFFER_SIZE;
         ds34pad[pad].enabled = (pads >> pad) & 1;
         ds34pad[pad].type = 0;
 

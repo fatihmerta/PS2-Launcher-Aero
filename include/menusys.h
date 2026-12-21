@@ -4,8 +4,8 @@
 #include "include/config.h"
 #include "include/dia.h"
 
-#define PS5_APPS_MAX_GROUPS 8
-#define PS5_APPS_MAX_ITEMS  256
+#define PS5_APPS_MAX_GROUPS 16
+#define PS5_APPS_MAX_ITEMS  512
 #define PS5_APPS_NAME_MAX   64
 #define PS5_APPS_PATH_MAX   256
 
@@ -139,8 +139,12 @@ extern int gPS5AppsItemCount;
 extern int gPS5AppsGroupCount;
 extern ps5_app_item_t gPS5Apps[PS5_APPS_MAX_ITEMS];
 extern ps5_app_group_t gPS5AppGroups[PS5_APPS_MAX_GROUPS];
+extern int gPS5AdvancedMenuOpen;
+extern int gPS5XboxControllerConnected;
 void ps5QueueAppsScan(int force);
 void ps5LaunchSelectedApp(void);
+void ps5PollXboxNavigation(void);
+void ps5OpenAdvancedSettings(void);
 
 // Sets the selected item if it is found in the menu list
 void menuSetSelectedItem(menu_item_t *item);

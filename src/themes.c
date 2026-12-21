@@ -905,6 +905,8 @@ static GSTEXTURE gAeroGlossTex;
 static GSTEXTURE gAeroBubbleTex;
 static GSTEXTURE gAeroWaveTex;
 static GSTEXTURE gAeroGlowTex;
+static GSTEXTURE gAeroDiscTex;
+static GSTEXTURE gAeroSparkleTex;
 static int gPS5MasksInitialized = 0;
 
 extern void *roboto_regular_raw;
@@ -1226,6 +1228,111 @@ static void initAeroProceduralTextures(void)
                     p[idx].g = 0x80;
                     p[idx].b = 0x80;
                     p[idx].a = aeroClampAlpha(g * 128.0f);
+                }
+            }
+        }
+    }
+
+    // 6. Retro 2000s Iridescent PS2 Mini-Disc / Optical CD-ROM Texture (48x48)
+    {
+        int w = 48, h = 48;
+        int sz = gsKit_texture_size_ee(w, h, GS_PSM_CT32);
+        gAeroDiscTex.Width = w;
+        gAeroDiscTex.Height = h;
+        gAeroDiscTex.PSM = GS_PSM_CT32;
+        gAeroDiscTex.Filter = GS_FILTER_LINEAR;
+        gAeroDiscTex.Delayed = 1;
+        gAeroDiscTex.Mem = memalign(128, sz);
+
+        if (gAeroDiscTex.Mem) {
+            struct pixel_32 *p = (struct pixel_32 *)gAeroDiscTex.Mem;
+            for (y = 0; y < h; y++) {
+                float ny = ((float)y - 23.5f) / 22.0f;
+                for (x = 0; x < w; x++) {
+                    float nx = ((float)x - 23.5f) / 22.0f;
+                    float d = sqrtf(nx * nx + ny * ny);
+                    int idx = y * w + x;
+
+                    if (d >= 1.0f || d <= 0.20f) {
+                        p[idx].r = 255;
+                        p[idx].g = 255;
+                        p[idx].b = 255;
+                        p[idx].a = 0;
+                        continue;
+                    }
+
+                    // Smooth outer & inner AA
+                    float aa = 1.0f;
+                    if (d > 0.92f) aa = (1.0f - d) / 0.08f;
+                    else if (d < 0.26f) aa = (d - 0.20f) / 0.06f;
+
+                    // Translucent inner polycarbonate hub ring (0.20 .. 0.37)
+                    if (d < 0.37f) {
+                        float ring = (d > 0.33f) ? 1.0f : 0.55f;
+                        p[idx].r = aeroClampByte(205.0f + ring * 45.0f);
+                        p[idx].g = aeroClampByte(236.0f + ring * 18.0f);
+                        p[idx].b = 255;
+                        p[idx].a = aeroClampAlpha((68.0f + ring * 38.0f) * aa);
+                        continue;
+                    }
+
+                    // Iridescent rainbow optical data surface (classic PS2 aqua-silver prism!)
+                    float ang = atan2f(ny, nx);
+                    float prism = sinf(ang * 2.0f + d * 3.0f);
+                    float gleam = sinf(ang * 2.0f - 0.8f);
+                    float r = 178.0f + prism * 52.0f + (gleam > 0.55f ? (gleam - 0.55f) * 145.0f : 0.0f);
+                    float g = 224.0f + sinf(ang * 2.0f + 1.9f) * 28.0f + (gleam > 0.55f ? (gleam - 0.55f) * 120.0f : 0.0f);
+                    float b = 250.0f + cosf(ang * 2.0f + 0.6f) * 16.0f;
+
+                    // Subtle concentric optical track grooves & crisp silver outer rim
+                    float groove = sinf(d * 48.0f) * 8.0f;
+                    r += groove;
+                    g += groove;
+                    if (d > 0.90f) {
+                        r = 248.0f;
+                        g = 252.0f;
+                        b = 255.0f;
+                    }
+
+                    p[idx].r = aeroClampByte(r);
+                    p[idx].g = aeroClampByte(g);
+                    p[idx].b = aeroClampByte(b);
+                    p[idx].a = aeroClampAlpha(118.0f * aa);
+                }
+            }
+        }
+    }
+
+    // 7. Cute Y2K / Frutiger Aero 4-Point Twinkling Sparkle Star (32x32, neutral 0x80 RGB)
+    {
+        int w = 32, h = 32;
+        int sz = gsKit_texture_size_ee(w, h, GS_PSM_CT32);
+        gAeroSparkleTex.Width = w;
+        gAeroSparkleTex.Height = h;
+        gAeroSparkleTex.PSM = GS_PSM_CT32;
+        gAeroSparkleTex.Filter = GS_FILTER_LINEAR;
+        gAeroSparkleTex.Delayed = 1;
+        gAeroSparkleTex.Mem = memalign(128, sz);
+
+        if (gAeroSparkleTex.Mem) {
+            struct pixel_32 *p = (struct pixel_32 *)gAeroSparkleTex.Mem;
+            for (y = 0; y < h; y++) {
+                float ny = ((float)y - 15.5f) / 14.5f;
+                float ay = fabsf(ny);
+                for (x = 0; x < w; x++) {
+                    float nx = ((float)x - 15.5f) / 14.5f;
+                    float ax = fabsf(nx);
+                    float d = sqrtf(nx * nx + ny * ny);
+                    float core = (d < 1.0f) ? (1.0f - d) : 0.0f;
+                    float rayH = (ax < 1.0f) ? (1.0f - ax) * (1.0f / (1.0f + ay * ay * 42.0f)) : 0.0f;
+                    float rayV = (ay < 1.0f) ? (1.0f - ay) * (1.0f / (1.0f + ax * ax * 42.0f)) : 0.0f;
+                    float val = core * core * core * 0.9f + (rayH + rayV) * 0.85f;
+                    if (val > 1.0f) val = 1.0f;
+                    int idx = y * w + x;
+                    p[idx].r = 0x80;
+                    p[idx].g = 0x80;
+                    p[idx].b = 0x80;
+                    p[idx].a = aeroClampAlpha(val * 128.0f);
                 }
             }
         }
@@ -1726,6 +1833,38 @@ void thmDrawAeroBackground(void)
                           GS_SETREG_RGBA(0x80, 0x80, 0x80, bubbles[i].alpha));
         }
     }
+
+    // 6. Cute twinkling Y2K / Frutiger Aero 4-point lens sparkle stars
+    if (gAeroSparkleTex.Mem) {
+        static const struct {
+            int x;
+            int y;
+            int size;
+            float freq;
+            float phase;
+            u8 r, g, b;
+        } sparkles[7] = {
+            { 86,  112, 22, 0.045f, 0.4f, 0xFF, 0xFF, 0xFF },
+            { 196, 86,  16, 0.062f, 1.9f, 0xCC, 0xFF, 0xFA },
+            { 334, 102, 20, 0.051f, 3.1f, 0xFF, 0xFF, 0xFF },
+            { 478, 96,  26, 0.039f, 0.8f, 0xFF, 0xFA, 0xDC },
+            { 542, 186, 18, 0.058f, 4.2f, 0xD0, 0xF8, 0xFF },
+            { 118, 246, 18, 0.048f, 2.5f, 0xC8, 0xFF, 0xE6 },
+            { 496, 260, 20, 0.053f, 5.4f, 0xFF, 0xFF, 0xFF },
+        };
+        for (i = 0; i < 7; i++) {
+            float tw = 0.5f + 0.5f * sinf((float)guiFrameId * sparkles[i].freq + sparkles[i].phase);
+            int alpha = (int)(18.0f + tw * tw * 92.0f);
+            int half = (int)((float)(sparkles[i].size / 2) * (0.78f + tw * 0.30f));
+            int X0 = rmScaleX(sparkles[i].x - half);
+            int Y0 = rmScaleY(sparkles[i].y - half);
+            int X1 = rmScaleX(sparkles[i].x + half);
+            int Y1 = rmScaleY(sparkles[i].y + half);
+            rmDrawRawQuad(&gAeroSparkleTex, X0, Y0, X1, Y1, 0, 0,
+                          gAeroSparkleTex.Width, gAeroSparkleTex.Height,
+                          GS_SETREG_RGBA(sparkles[i].r, sparkles[i].g, sparkles[i].b, alpha));
+        }
+    }
 }
 
 void rmDrawRoundedCover(GSTEXTURE *cover, int x, int y, int w, int h, int r)
@@ -1822,6 +1961,7 @@ static void rmDrawRoundedSquareThumbnail(GSTEXTURE *texture, int x, int y, int s
         return;
 
     initPS5MaskTextures();
+    texture->Filter = GS_FILTER_LINEAR;
 
     u1 = texture->Width;
     v1 = texture->Height;
@@ -1831,7 +1971,7 @@ static void rmDrawRoundedSquareThumbnail(GSTEXTURE *texture, int x, int y, int s
         u1 = u0 + crop;
     } else if (texture->Height > texture->Width) {
         float crop = texture->Width;
-        v0 = (texture->Height - crop) * 0.5f;
+        v0 = (texture->Height - crop) * 0.22f;
         v1 = v0 + crop;
     }
 
@@ -1851,6 +1991,15 @@ static void rmDrawRoundedSquareThumbnail(GSTEXTURE *texture, int x, int y, int s
     Y1 = rmScaleY(y + r);
     Y2 = rmScaleY(y + size - r);
     Y3 = rmScaleY(y + size);
+
+    // CRITICAL for PS2 GS: 24-bit RGB covers (GS_PSM_CT24) have alpha=0x00 and get discarded if GS_ATEST_ON!
+    if ((texture->PSM == GS_PSM_CT32) || (texture->Clut && texture->ClutPSM == GS_PSM_CT32)) {
+        gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
+        gsKit_set_test(gsGlobal, GS_ATEST_ON);
+    } else {
+        gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
+        gsKit_set_test(gsGlobal, GS_ATEST_OFF);
+    }
 
     gsKit_TexManager_bind(gsGlobal, texture);
     gsKit_prim_sprite_texture(gsGlobal, texture,
@@ -1890,6 +2039,7 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
         return;
 
     initPS5MaskTextures();
+    texture->Filter = GS_FILTER_LINEAR;
 
     u1 = texture->Width;
     v1 = texture->Height;
@@ -1899,7 +2049,7 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
         u1 = u0 + crop;
     } else if (texture->Height > texture->Width) {
         float crop = texture->Width;
-        v0 = (texture->Height - crop) * 0.5f;
+        v0 = (texture->Height - crop) * 0.22f;
         v1 = v0 + crop;
     }
 
@@ -1916,6 +2066,15 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
     Y1 = rmScaleY(y + r);
     Y2 = rmScaleY(y + h - r);
     Y3 = rmScaleY(y + h);
+
+    // CRITICAL for PS2 GS: 24-bit RGB covers (GS_PSM_CT24) have alpha=0x00 and get discarded if GS_ATEST_ON!
+    if ((texture->PSM == GS_PSM_CT32) || (texture->Clut && texture->ClutPSM == GS_PSM_CT32)) {
+        gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
+        gsKit_set_test(gsGlobal, GS_ATEST_ON);
+    } else {
+        gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
+        gsKit_set_test(gsGlobal, GS_ATEST_OFF);
+    }
 
     gsKit_TexManager_bind(gsGlobal, texture);
     gsKit_prim_sprite_texture(gsGlobal, texture,
@@ -1989,7 +2148,7 @@ typedef struct {
 
 #define NET_CACHE_INITIAL_CAPACITY 64
 #define PS5_TEXTURE_KEEP_FRAMES 18000
-#define PS5_MAX_TEXTURE_LOADS_PER_FRAME 2
+#define PS5_MAX_TEXTURE_LOADS_PER_FRAME 4
 #define PS5_LOGO_LOAD_DELAY_FRAMES 36
 #define PS5_TEX_LOADING -2
 #define PS5_TEX_LOAD_TIMEOUT_FRAMES 900
@@ -3173,27 +3332,36 @@ static void drawAeroTopNavBar(int activeTab, const char *deviceLabel)
                           0x36);
     fntRenderString(gPS5SmallFont, barX + 375, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "R1", shoulderTxt);
 
-    // Device / PS2 status pill on the right side
+    // Device / Wireless Controller / PS2 status pill on the right side
     {
+        extern int gPS5XboxControllerConnected;
         char badgeText[40];
-        if (activeTab == 0 && deviceLabel != NULL && deviceLabel[0] != '\0') {
-            strncpy(badgeText, deviceLabel, sizeof(badgeText) - 1);
-            badgeText[sizeof(badgeText) - 1] = '\0';
+        u64 badgeFill = GS_SETREG_RGBA(0x16, 0xBA, 0xB0, 0x74);
+        if (gPS5XboxControllerConnected && activeTab != 0) {
+            snprintf(badgeText, sizeof(badgeText), "XInput ON");
+            badgeFill = GS_SETREG_RGBA(0x18, 0xC6, 0x86, 0x78);
+        } else if (activeTab == 0 && deviceLabel != NULL && deviceLabel[0] != '\0') {
+            if (gPS5XboxControllerConnected)
+                snprintf(badgeText, sizeof(badgeText), "%s + Pad", deviceLabel);
+            else
+                snprintf(badgeText, sizeof(badgeText), "%s", deviceLabel);
         } else {
-            strncpy(badgeText, "PS2 AERO", sizeof(badgeText) - 1);
-            badgeText[sizeof(badgeText) - 1] = '\0';
+            snprintf(badgeText, sizeof(badgeText), "PS2 AERO");
         }
         fntFitString(gPS5SmallFont, badgeText, 134);
         int textW = rmUnScaleX(fntCalcDimensions(gPS5SmallFont, badgeText));
-        int badgeW = textW + 22;
-        if (badgeW < 64) badgeW = 64;
+        int badgeW = textW + 24;
+        if (badgeW < 68) badgeW = 68;
         if (badgeW > 158) badgeW = 158;
         int badgeX = (barX + barW - 10) - badgeW;
         thmDrawAeroGlassPanel(badgeX, navCY - 13, badgeW, 26, 11,
-                              GS_SETREG_RGBA(0x16, 0xBA, 0xB0, 0x74),
+                              badgeFill,
                               GS_SETREG_RGBA(0xEA, 0xFF, 0xFA, 0x7A),
                               0x44);
-        fntRenderString(gPS5SmallFont, badgeX + badgeW / 2, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, badgeText,
+        // Cute glowing 2000s power/status gem dot inside badge
+        rmDrawRoundedRect(badgeX + 7, navCY - 4, 8, 8, 4,
+                          gPS5XboxControllerConnected ? GS_SETREG_RGBA(0x98, 0xFF, 0xB8, 0x80) : GS_SETREG_RGBA(0xC8, 0xFC, 0xFF, 0x78));
+        fntRenderString(gPS5SmallFont, badgeX + 12 + (badgeW - 12) / 2, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, badgeText,
                         AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
     }
 }
@@ -3642,10 +3810,10 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                 logoAlpha = 0.0f;
             }
 
-            if (gPS5ShowCoverImages) {
+            if (gPS5ShowGamesLogo) {
                 net_req_t *selCache = findNetCacheEntryForGame(selTitle, selectedStartup, selectedPrefix);
 
-                if (!gPS5ShowCoverImages || !selectedVisibleInAlpha) {
+                if (!gPS5ShowGamesLogo || !selectedVisibleInAlpha) {
                     logoAlpha = 0.0f;
                 } else if (selCache && selCache->logoPath[0] != '\0') {
                     selCache->lastLogoFrame = gPS5TextureFrame;
@@ -3752,6 +3920,11 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             if (renderEnd >= total_count)
                 renderEnd = total_count - 1;
 
+            // Prioritize loading the focused hero card's cover FIRST before side cards!
+            if (selectedVisibleItem) {
+                preparePS5CarouselCardMedia(menu, selectedVisibleItem, submenuItemGetText(&selectedVisibleItem->item), isUnplugged, allowDeviceProbe);
+            }
+
             // Two-pass draw: pass 0 draws side cards, pass 1 draws the focused hero card on top with aura!
             for (pass = 0; pass < 2; pass++) {
                 int idx = 0;
@@ -3800,7 +3973,7 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                                                         GS_SETREG_RGBA(0xB8, 0xFA, 0xFF, 0x48));
                                     }
 
-                                    if (gPS5ShowGamesLogo && hasCover && cacheEntry) {
+                                    if (gPS5ShowCoverImages && hasCover && cacheEntry) {
                                         int bezelPad = isHeroPass ? 6 : 4;
                                         thmDrawAeroGlassPanelWide(x1 - bezelPad, y1 - bezelPad, width + bezelPad * 2, height + bezelPad * 2, 13,
                                                                   GS_SETREG_RGBA(0xF0, 0xFB, 0xFF, isHeroPass ? 0x7E : 0x62),
@@ -3897,32 +4070,47 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                                       GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7E),
                                       0x3A);
 
+                // Retro 2000s spinning PlayStation optical mini-disc emblem on the left!
+                if (gAeroDiscTex.Mem) {
+                    int discCX = infoX + 38;
+                    int discCY = infoY + 42;
+                    float discAngle = (float)guiFrameId * 0.032f;
+                    thmDrawAeroGlow(discCX, discCY, 56, 56, GS_SETREG_RGBA(0x88, 0xF2, 0xFF, 0x38));
+                    rmDrawRotatedPixmap(&gAeroDiscTex, discCX, discCY, 40, 40, discAngle, gDefaultCol);
+                }
+
                 strncpy(displayTitle, fullTitle, sizeof(displayTitle) - 1);
                 displayTitle[sizeof(displayTitle) - 1] = '\0';
-                if (rmUnScaleX(fntCalcDimensions(titleFont, displayTitle)) > infoW - 44) {
+                if (rmUnScaleX(fntCalcDimensions(titleFont, displayTitle)) > infoW - 92) {
                     titleFont = gPS5HeaderFont;
                 }
-                fntFitString(titleFont, displayTitle, infoW - 44);
+                fntFitString(titleFont, displayTitle, infoW - 92);
 
                 // Crisp title with subtle luminous aqua-white emboss highlight
-                fntRenderString(titleFont, infoX + 22, infoY + 23, ALIGN_LEFT, infoW - 44, 54, displayTitle,
+                fntRenderString(titleFont, infoX + 70, infoY + 25, ALIGN_LEFT, infoW - 92, 50, displayTitle,
                                 AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x54));
-                fntRenderString(titleFont, infoX + 22, infoY + 22, ALIGN_LEFT, infoW - 44, 54, displayTitle,
+                fntRenderString(titleFont, infoX + 70, infoY + 24, ALIGN_LEFT, infoW - 92, 50, displayTitle,
                                 AERO_FONT_RGBA(0x06, 0x2D, 0x56, 0x80));
 
-                // Glossy PS2 badge pill
-                thmDrawAeroGlassPanel(infoX + 22, infoY + 78, 52, 26, 10,
+                // Glossy PS2 badge pill + cute 2000s PlayStation pastel gem dots
+                thmDrawAeroGlassPanel(infoX + 20, infoY + 78, 52, 26, 10,
                                       GS_SETREG_RGBA(0x0C, 0x88, 0xE8, 0x78),
                                       GS_SETREG_RGBA(0xEA, 0xFA, 0xFF, 0x7C),
                                       0x4A);
-                fntRenderString(gPS5SmallFont, infoX + 48, infoY + 91, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "PS2",
+                fntRenderString(gPS5SmallFont, infoX + 46, infoY + 91, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "PS2",
                                 AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+
+                // 4 tiny pastel PlayStation crystal dots (mint, coral, sky, lilac)
+                rmDrawRoundedRect(infoX + 80, infoY + 87, 8, 8, 4, GS_SETREG_RGBA(0x36, 0xD8, 0x9C, 0x78));
+                rmDrawRoundedRect(infoX + 91, infoY + 87, 8, 8, 4, GS_SETREG_RGBA(0xFA, 0x6C, 0x8C, 0x78));
+                rmDrawRoundedRect(infoX + 102, infoY + 87, 8, 8, 4, GS_SETREG_RGBA(0x38, 0xA8, 0xFF, 0x78));
+                rmDrawRoundedRect(infoX + 113, infoY + 87, 8, 8, 4, GS_SETREG_RGBA(0xC8, 0x7A, 0xF8, 0x78));
 
                 // Developer name
                 strncpy(devText, getGameDeveloper(startup, fullTitle), sizeof(devText) - 1);
                 devText[sizeof(devText) - 1] = '\0';
-                fntFitString(gPS5SemiBoldFont, devText, infoW - 210);
-                fntRenderString(gPS5SemiBoldFont, infoX + 84, infoY + 91, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, devText,
+                fntFitString(gPS5SemiBoldFont, devText, infoW - 246);
+                fntRenderString(gPS5SemiBoldFont, infoX + 128, infoY + 91, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, devText,
                                 AERO_FONT_RGBA(0x0E, 0x58, 0x8E, 0x80));
 
                 // Glossy Game Counter Pill (e.g. "3 / 24")
@@ -3964,8 +4152,9 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             u64 actionColor = ps5FocusedGameAvailable ? AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80) : AERO_FONT_RGBA(0x52, 0x7A, 0x9C, 0x58);
             int actionAlpha = ps5FocusedGameAvailable ? 0x80 : 0x48;
             int nextX = thmDrawAeroIconAndText(playIcon, "Play", gPS5SemiBoldFont, 54, helperY, actionColor, actionAlpha);
-            nextX = thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SemiBoldFont, nextX + 26, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
-            thmDrawAeroIconAndText(TRIANGLE_ICON, "Options", gPS5SemiBoldFont, nextX + 26, helperY, actionColor, actionAlpha);
+            nextX = thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SemiBoldFont, nextX + 24, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            thmDrawAeroIconAndText(TRIANGLE_ICON, "Options", gPS5SemiBoldFont, nextX + 24, helperY, actionColor, actionAlpha);
+            thmDrawAeroRightIconAndText(START_ICON, "Menu", gPS5SemiBoldFont, screenWidth - 54, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
         }
 
         // 5. Right Vertical Frutiger Aero Glass Alphabet Capsule (safely inside 4:3 CRT margin!)
@@ -4045,11 +4234,11 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
         extern ps5_app_item_t gPS5Apps[PS5_APPS_MAX_ITEMS];
         extern ps5_app_group_t gPS5AppGroups[PS5_APPS_MAX_GROUPS];
         int listTop = 78;
-        int listBottom = 402;
+        int listBottom = 368;
         int footerY = screenHeight - 47;
-        int rowX = 64;
+        int rowX = 66;
         int rowY = 104;
-        int rowStep = 38;
+        int rowStep = 36;
         int rowIndex = 0;
         int selectedRow = 0;
         int scrollOffset = 0;
@@ -4080,10 +4269,10 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             }
         }
 
-        if (rowY + selectedRow * rowStep > listBottom - 36)
-            scrollOffset = rowY + selectedRow * rowStep - (listBottom - 36);
-        else if (rowY + selectedRow * rowStep < listTop + 30)
-            scrollOffset = rowY + selectedRow * rowStep - (listTop + 30);
+        if (rowY + selectedRow * rowStep > listBottom - 34)
+            scrollOffset = rowY + selectedRow * rowStep - (listBottom - 34);
+        else if (rowY + selectedRow * rowStep < listTop + 28)
+            scrollOffset = rowY + selectedRow * rowStep - (listTop + 28);
         rowY -= scrollOffset;
 
         rowIndex = 0;
@@ -4094,9 +4283,17 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                 continue;
 
             y = rowY + rowIndex * rowStep;
-            if (y >= listTop + 20 && y <= listBottom - 20) {
-                fntRenderString(gPS5SemiBoldFont, 54, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, gPS5AppGroups[g].title,
-                                AERO_FONT_RGBA(0x0B, 0x64, 0x9C, 0x80));
+            if (y >= listTop + 18 && y <= listBottom - 18) {
+                char hdr[48];
+                int hdrW;
+                snprintf(hdr, sizeof(hdr), "%s  (%d)", gPS5AppGroups[g].title, gPS5AppGroups[g].count);
+                hdrW = rmUnScaleX(fntCalcDimensions(gPS5SmallFont, hdr)) + 24;
+                if (hdrW > screenWidth - 110) hdrW = screenWidth - 110;
+                thmDrawAeroGlassPanel(48, y - 12, hdrW, 24, 10,
+                                      GS_SETREG_RGBA(0xC0, 0xEC, 0xFF, 0x6A),
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7A), 0x32);
+                fntRenderString(gPS5SmallFont, 60, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, hdr,
+                                AERO_FONT_RGBA(0x06, 0x4C, 0x86, 0x80));
             }
             rowIndex++;
 
@@ -4106,14 +4303,16 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                     char name[PS5_APPS_NAME_MAX];
 
                     y = rowY + rowIndex * rowStep;
-                    if (y >= listTop + 20 && y <= listBottom - 20) {
+                    if (y >= listTop + 18 && y <= listBottom - 18) {
                         strncpy(name, gPS5Apps[i].name, sizeof(name) - 1);
                         name[sizeof(name) - 1] = '\0';
-                        fntFitString(focused ? gPS5SemiBoldFont : gPS5RegFont, name, screenWidth - rowX - 72);
+                        fntFitString(focused ? gPS5SemiBoldFont : gPS5RegFont, name, screenWidth - rowX - 88);
                         if (focused) {
-                            thmDrawAeroPill(48, y - 16, screenWidth - 96, 32, 1);
+                            thmDrawAeroPill(48, y - 15, screenWidth - 96, 30, 1);
+                            if (gAeroDiscTex.Mem)
+                                rmDrawRotatedPixmap(&gAeroDiscTex, 66, y, 20, 20, (float)guiFrameId * 0.05f, gDefaultCol);
                         }
-                        fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, rowX, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, name,
+                        fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, focused ? rowX + 18 : rowX, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, name,
                                         focused ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
                     }
                     rowIndex++;
@@ -4122,8 +4321,24 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
         }
 
         if (!gPS5AppsLoading && gPS5AppsItemCount <= 0) {
-            fntRenderString(gPS5HeaderFont, 320, 240, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "NO APPS FOUND",
+            fntRenderString(gPS5HeaderFont, 320, 224, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "NO APPS FOUND",
                             AERO_FONT_RGBA(0x0A, 0x42, 0x74, 0x72));
+        }
+
+        // Cute frosted path ribbon showing exact partition & path of highlighted ELF
+        thmDrawAeroGlassPanel(34, 374, screenWidth - 68, 28, 10,
+                              GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x68),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x78), 0x26);
+        if (gPS5AppsItemCount > 0 && gPS5AppsSelected >= 0 && gPS5AppsSelected < gPS5AppsItemCount) {
+            char pathDisp[PS5_APPS_PATH_MAX];
+            strncpy(pathDisp, gPS5Apps[gPS5AppsSelected].path, sizeof(pathDisp) - 1);
+            pathDisp[sizeof(pathDisp) - 1] = '\0';
+            fntFitString(gPS5SmallFont, pathDisp, screenWidth - 104);
+            fntRenderString(gPS5SmallFont, 52, 388, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, pathDisp,
+                            AERO_FONT_RGBA(0x0B, 0x52, 0x88, 0x80));
+        } else if (gPS5AppsLoading) {
+            fntRenderString(gPS5SmallFont, 52, 388, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "Scanning MC0, MC1, USB, MX4SIO, HDD, SMB...",
+                            AERO_FONT_RGBA(0x0B, 0x52, 0x88, 0x80));
         }
 
         drawAeroFooterBar();
@@ -4401,6 +4616,8 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
 
         if (gPS5SubSel == 7 || gPS5SubSel == 8)
             settingsFocusY = rowY + (cardH / 2);
+        else if (gPS5SubSel == 9)
+            settingsFocusY = rowY + listTop + (7 * rowStep);
         else
             settingsFocusY = rowY + listTop + (gPS5SubSel * rowStep);
 
@@ -4449,9 +4666,11 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             else if (gPS5TempControllerType == 2)
                 controllerText = "PS3/PS4 Bluetooth";
             else if (gPS5TempControllerType == 3)
-                controllerText = "Xbox USB";
+                controllerText = "Xbox / XInput USB";
             snprintf(controllerStr, sizeof(controllerStr), "< %s >", controllerText);
             drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 6), "Controller", controllerStr, gPS5SubSel == 6);
+
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 7), "Advanced Settings", "Open OPL Menu >", gPS5SubSel == 9);
         }
 
         // 2. Quick action Frutiger Aero crystal cards (only draw when visible below top bar)
@@ -5424,6 +5643,8 @@ void thmEnd(void)
         ps5FreeLoadedTexture(&gAeroBubbleTex);
         ps5FreeLoadedTexture(&gAeroWaveTex);
         ps5FreeLoadedTexture(&gAeroGlowTex);
+        ps5FreeLoadedTexture(&gAeroDiscTex);
+        ps5FreeLoadedTexture(&gAeroSparkleTex);
         gPS5MasksInitialized = 0;
     }
 
