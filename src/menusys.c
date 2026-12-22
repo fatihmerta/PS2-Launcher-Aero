@@ -26,6 +26,7 @@
 #include "include/hddsupport.h"
 #include "httpclient.h"
 #include <assert.h>
+#include <delaythread.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <kernel.h>
