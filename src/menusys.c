@@ -1293,6 +1293,7 @@ unsigned int gPS5ControllerLogBridgePadData = 0;
 int gPS5XboxNavEnabled = 0;
 unsigned int gPS5XboxNavPadData = 0;
 int gPS5XboxControllerConnected = 0;
+int gPS5PadLoopReady = 0;
 int gPS5AdvSettingsSel = 0;
 #define PS5_ADV_SETTINGS_COUNT 14
 
@@ -1394,8 +1395,9 @@ static const char *ps5ControllerLogSteps[] = {
 
 static SifRpcClientData_t gXboxUsbRpc;
 static u8 gXboxUsbRpcReady = 0;
-static u8 gXboxUsbRpcBuf[72] __attribute__((aligned(64)));
-static u8 gXboxUsbDataRpcBuf[18] __attribute__((aligned(64)));
+// Pad RPC DMA buffers to exact 64-byte EE cache-line multiples to prevent cache-line invalidation corrupting adjacent BSS!
+static u8 gXboxUsbRpcBuf[128] __attribute__((aligned(64)));
+static u8 gXboxUsbDataRpcBuf[64] __attribute__((aligned(64)));
 
 static int gXboxUsbBindCooldown = 0;
 
@@ -1433,10 +1435,10 @@ static int ps5GetXboxUsbRawReport(u8 *raw)
         return 0;
 
     memset(gXboxUsbRpcBuf, 0, sizeof(gXboxUsbRpcBuf));
-    if (SifCallRpc(&gXboxUsbRpc, XBOXUSB_GET_RAW, 0, gXboxUsbRpcBuf, 1, gXboxUsbRpcBuf, sizeof(gXboxUsbRpcBuf), NULL, NULL) != 0)
+    if (SifCallRpc(&gXboxUsbRpc, XBOXUSB_GET_RAW, 0, gXboxUsbRpcBuf, 1, gXboxUsbRpcBuf, 72, NULL, NULL) != 0)
         return 0;
 
-    memcpy(raw, gXboxUsbRpcBuf, sizeof(gXboxUsbRpcBuf));
+    memcpy(raw, gXboxUsbRpcBuf, 72);
     return 1;
 #else
     return 0;
@@ -1450,10 +1452,10 @@ static int ps5GetXboxUsbDs2Report(u8 *ds2)
         return 0;
 
     memset(gXboxUsbDataRpcBuf, 0, sizeof(gXboxUsbDataRpcBuf));
-    if (SifCallRpc(&gXboxUsbRpc, XBOXUSB_GET_DATA, 0, gXboxUsbDataRpcBuf, 1, gXboxUsbDataRpcBuf, sizeof(gXboxUsbDataRpcBuf), NULL, NULL) != 0)
+    if (SifCallRpc(&gXboxUsbRpc, XBOXUSB_GET_DATA, 0, gXboxUsbDataRpcBuf, 1, gXboxUsbDataRpcBuf, 18, NULL, NULL) != 0)
         return 0;
 
-    memcpy(ds2, gXboxUsbDataRpcBuf, sizeof(gXboxUsbDataRpcBuf));
+    memcpy(ds2, gXboxUsbDataRpcBuf, 18);
     return 1;
 #else
     return 0;

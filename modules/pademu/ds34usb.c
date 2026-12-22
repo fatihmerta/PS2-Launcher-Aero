@@ -112,11 +112,16 @@ static u8 xboxusb_detect_interface(UsbDeviceDescriptor *device, UsbConfigDescrip
     if (outIntfPos != NULL)
         *outIntfPos = NULL;
 
-    if (device == NULL || config == NULL || config->wTotalLength < sizeof(UsbConfigDescriptor))
+    if (device == NULL || config == NULL)
         return XBOX_PROTO_NONE;
 
     cur = (const u8 *)config;
-    end = cur + config->wTotalLength;
+    {
+        u16 totalLen = (u16)cur[2] | ((u16)cur[3] << 8);
+        if (totalLen < sizeof(UsbConfigDescriptor) || totalLen > 1024)
+            return XBOX_PROTO_NONE;
+        end = cur + totalLen;
+    }
 
     while (cur + 2 <= end) {
         u8 dLen = cur[0];
@@ -125,24 +130,26 @@ static u8 xboxusb_detect_interface(UsbDeviceDescriptor *device, UsbConfigDescrip
         if (dLen < 2 || cur + dLen > end)
             break;
 
-        if (dType == USB_DT_INTERFACE && dLen >= sizeof(UsbInterfaceDescriptor)) {
-            const UsbInterfaceDescriptor *intf = (const UsbInterfaceDescriptor *)cur;
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x01) {
+        if (dType == USB_DT_INTERFACE && dLen >= 9) {
+            u8 iClass = cur[5];
+            u8 iSubClass = cur[6];
+            u8 iProto = cur[7];
+            if (iClass == 0xFF && iSubClass == 0x5D && iProto == 0x01) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_360;
             }
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x81) {
+            if (iClass == 0xFF && iSubClass == 0x5D && iProto == 0x81) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_360W;
             }
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x47 && intf->bInterfaceProtocol == 0xD0) {
+            if (iClass == 0xFF && iSubClass == 0x47 && iProto == 0xD0) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_ONE;
             }
-            if (device->idVendor == XBOX_VENDOR_MICROSOFT && intf->bInterfaceClass == 0xFF && fallbackVendorIntf == NULL) {
+            if (device->idVendor == XBOX_VENDOR_MICROSOFT && iClass == 0xFF && fallbackVendorIntf == NULL) {
                 fallbackVendorIntf = cur;
             }
         }
@@ -243,8 +250,10 @@ int usb_connect(int devId)
     }
 
     if (xboxProto != XBOX_PROTO_NONE) {
-        const u8 *end = (const u8 *)config + config->wTotalLength;
-        const u8 *cur = xboxIntfPos != NULL ? (xboxIntfPos + xboxIntfPos[0]) : ((const u8 *)config + config->bLength);
+        const u8 *cfgBytes = (const u8 *)config;
+        u16 totalLen = (u16)cfgBytes[2] | ((u16)cfgBytes[3] << 8);
+        const u8 *end = cfgBytes + totalLen;
+        const u8 *cur = xboxIntfPos != NULL ? (xboxIntfPos + xboxIntfPos[0]) : (cfgBytes + cfgBytes[0]);
 
         ds34pad[pad].type = XBOX_USB;
         ds34pad[pad].xbox_proto = xboxProto;
@@ -259,15 +268,17 @@ int usb_connect(int devId)
             if (dType == USB_DT_INTERFACE) {
                 if (xboxIntfPos != NULL)
                     break;
-            } else if (dType == USB_DT_ENDPOINT && dLen >= sizeof(UsbEndpointDescriptor)) {
+            } else if (dType == USB_DT_ENDPOINT && dLen >= 7) {
+                u8 epAddr = cur[2];
+                u8 epAttr = cur[3];
+                u16 maxPkt = (u16)cur[4] | ((u16)cur[5] << 8);
                 endpoint = (UsbEndpointDescriptor *)cur;
-                if ((endpoint->bmAttributes & 0x03) == USB_ENDPOINT_XFER_INT) {
-                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
-                        u16 maxPkt = endpoint->wMaxPacketSizeLB | ((u16)endpoint->wMaxPacketSizeHB << 8);
+                if ((epAttr & 0x03) == USB_ENDPOINT_XFER_INT) {
+                    if ((epAddr & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
                         ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
                         ds34pad[pad].xbox_pkt_size = (maxPkt > 0 && maxPkt <= MAX_BUFFER_SIZE) ? (u8)maxPkt : MAX_BUFFER_SIZE;
                     }
-                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                    if ((epAddr & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
                         ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
                     }
                 }

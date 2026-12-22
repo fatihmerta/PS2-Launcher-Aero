@@ -1651,6 +1651,8 @@ void guiIntroLoop(void)
 
 void guiMainLoop(void)
 {
+    extern int gPS5PadLoopReady;
+    gPS5PadLoopReady = 1;
     guiResetNotifications();
     guiCheckNotifications(1, 1);
 

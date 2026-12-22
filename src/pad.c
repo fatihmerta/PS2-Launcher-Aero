@@ -384,8 +384,10 @@ int readPads()
     }
 #ifdef PADEMU
     {
+        extern int gPS5PadLoopReady;
         extern void ps5PollXboxNavigation(void);
-        ps5PollXboxNavigation();
+        if (gPS5PadLoopReady)
+            ps5PollXboxNavigation();
     }
     if (gPS5ControllerLogVisible && gPS5ControllerLogNavTestEnabled && gPS5ControllerLogBridgePadData != 0)
         setControllerState(2, PAD_CONTROLLER_SOURCE_XBOX, gPS5ControllerLogBridgePadData);

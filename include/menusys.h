@@ -5,11 +5,11 @@
 #include "include/dia.h"
 
 #define PS5_APPS_MAX_GROUPS 16
-#define PS5_APPS_MAX_ITEMS  512
+#define PS5_APPS_MAX_ITEMS  256
 #define PS5_APPS_NAME_MAX   64
 #define PS5_APPS_PATH_MAX   256
 
-#define PS5_FILES_MAX_ITEMS 512
+#define PS5_FILES_MAX_ITEMS 256
 #define PS5_FILES_NAME_MAX  96
 #define PS5_FILES_PATH_MAX  256
 

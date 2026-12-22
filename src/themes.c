@@ -1234,9 +1234,9 @@ static void initAeroProceduralTextures(void)
         }
     }
 
-    // 6. Retro 2000s Iridescent PS2 Mini-Disc / Optical CD-ROM Texture (48x48)
+    // 6. Retro 2000s Iridescent PS2 Mini-Disc / Optical CD-ROM Texture (64x64 power-of-2 for PS2 GS!)
     {
-        int w = 48, h = 48;
+        int w = 64, h = 64;
         int sz = gsKit_texture_size_ee(w, h, GS_PSM_CT32);
         gAeroDiscTex.Width = w;
         gAeroDiscTex.Height = h;
@@ -1248,9 +1248,9 @@ static void initAeroProceduralTextures(void)
         if (gAeroDiscTex.Mem) {
             struct pixel_32 *p = (struct pixel_32 *)gAeroDiscTex.Mem;
             for (y = 0; y < h; y++) {
-                float ny = ((float)y - 23.5f) / 22.0f;
+                float ny = ((float)y - 31.5f) / 29.5f;
                 for (x = 0; x < w; x++) {
-                    float nx = ((float)x - 23.5f) / 22.0f;
+                    float nx = ((float)x - 31.5f) / 29.5f;
                     float d = sqrtf(nx * nx + ny * ny);
                     int idx = y * w + x;
 
@@ -3341,7 +3341,15 @@ static void drawAeroTopNavBar(int activeTab, const char *deviceLabel)
     // Device / Connected Controller Count / PS2 Loader status pill on the right side
     {
         extern int gPS5XboxControllerConnected;
-        int padCnt = padGetControllerCount();
+        int padCnt = 0;
+        int pi;
+        for (pi = 0; pi < padGetControllerCount(); pi++) {
+            const pad_controller_state_t *st = padGetControllerState(pi);
+            if (st != NULL && st->connected)
+                padCnt++;
+        }
+        if (gPS5XboxControllerConnected && padCnt == 0)
+            padCnt = 1;
         char badgeText[48];
         u64 badgeFill = GS_SETREG_RGBA(0x16, 0xBA, 0xB0, 0x74);
         if (gPS5XboxControllerConnected)

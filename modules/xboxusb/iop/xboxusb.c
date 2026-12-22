@@ -9,7 +9,7 @@
 #include "usbd_macro.h"
 #include "ds34common.h"
 
-IRX_ID("xboxusb", 1, 2);
+IRX_ID("xboxusb", 1, 3);
 
 #define XBOXUSB_BIND_RPC_ID 0x18E38791
 #define XBOXUSB_GET_RAW     1
@@ -35,6 +35,7 @@ typedef struct xboxusb_device
     int devId;
     int sema;
     int transferSema;
+    int cmdSema;
     int controlEndp;
     int interruptEndp;
     int interruptOutEndp;
@@ -53,8 +54,10 @@ typedef struct xboxusb_device
 
 static xboxusb_device xboxpad;
 static u8 usb_buf[RAW_REPORT_SIZE + 32] __attribute((aligned(4))) = {0};
-static int usb_result = 1;
-static int usb_bytes = 0;
+static u8 cmd_buf[RAW_REPORT_SIZE + 32] __attribute((aligned(4))) = {0};
+static volatile int usb_result = 1;
+static volatile int usb_bytes = 0;
+static volatile int cmd_result = 1;
 static int rpc_buf[RPC_REPORT_SIZE] __attribute((aligned(16)));
 
 static const u8 xboxone_power_on[] = {0x05, 0x20, 0x00, 0x01, 0x00};
@@ -72,6 +75,8 @@ static void xboxusb_reset_ds2(void);
 static void usb_release(void);
 static void usb_config_set(int result, int count, void *arg);
 static void usb_data_cb(int resultCode, int bytes, void *arg);
+static void usb_cmd_cb(int resultCode, int bytes, void *arg);
+static int xboxusb_wait_sema_timeout(int sema, int maxWaitMs);
 static int xboxusb_send_raw_packet(const u8 *data, int len, int setSeq);
 static void xboxusb_send_init(void);
 static void xboxusb_poll_thread(void *arg);
@@ -107,15 +112,21 @@ static u8 xboxusb_detect_interface(UsbDeviceDescriptor *device, UsbConfigDescrip
     const u8 *cur;
     const u8 *end;
     const u8 *fallbackVendorIntf = NULL;
+    u16 totalLen;
 
     if (outIntfPos != NULL)
         *outIntfPos = NULL;
 
-    if (device == NULL || config == NULL || config->wTotalLength < sizeof(UsbConfigDescriptor))
+    if (device == NULL || config == NULL)
         return XBOX_PROTO_NONE;
 
     cur = (const u8 *)config;
-    end = cur + config->wTotalLength;
+    // Read wTotalLength byte-by-byte to avoid unaligned halfword loads on IOP MIPS R3000A
+    totalLen = (u16)cur[2] | ((u16)cur[3] << 8);
+    if (totalLen < sizeof(UsbConfigDescriptor) || totalLen > 1024)
+        return XBOX_PROTO_NONE;
+
+    end = cur + totalLen;
 
     while (cur + 2 <= end) {
         u8 dLen = cur[0];
@@ -124,28 +135,30 @@ static u8 xboxusb_detect_interface(UsbDeviceDescriptor *device, UsbConfigDescrip
         if (dLen < 2 || cur + dLen > end)
             break;
 
-        if (dType == USB_DT_INTERFACE && dLen >= sizeof(UsbInterfaceDescriptor)) {
-            const UsbInterfaceDescriptor *intf = (const UsbInterfaceDescriptor *)cur;
+        if (dType == USB_DT_INTERFACE && dLen >= 9) {
+            u8 iClass = cur[5];
+            u8 iSubClass = cur[6];
+            u8 iProto = cur[7];
 
             // Standard XInput / Xbox 360 wired and 2.4GHz wireless dongles
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x01) {
+            if (iClass == 0xFF && iSubClass == 0x5D && iProto == 0x01) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_360;
             }
             // Xbox 360 Wireless Receiver (official & clones)
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x5D && intf->bInterfaceProtocol == 0x81) {
+            if (iClass == 0xFF && iSubClass == 0x5D && iProto == 0x81) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_360W;
             }
             // Xbox One / Series X|S GIP
-            if (intf->bInterfaceClass == 0xFF && intf->bInterfaceSubClass == 0x47 && intf->bInterfaceProtocol == 0xD0) {
+            if (iClass == 0xFF && iSubClass == 0x47 && iProto == 0xD0) {
                 if (outIntfPos != NULL)
                     *outIntfPos = cur;
                 return XBOX_PROTO_ONE;
             }
-            if (device->idVendor == XBOX_VENDOR_MICROSOFT && intf->bInterfaceClass == 0xFF && fallbackVendorIntf == NULL) {
+            if (device->idVendor == XBOX_VENDOR_MICROSOFT && iClass == 0xFF && fallbackVendorIntf == NULL) {
                 fallbackVendorIntf = cur;
             }
         }
@@ -190,6 +203,7 @@ static int usb_connect(int devId)
     const u8 *intfPos = NULL;
     const u8 *cur;
     const u8 *end;
+    u16 totalLen;
     u8 proto;
 
     device = (UsbDeviceDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_DEVICE);
@@ -212,8 +226,10 @@ static int usb_connect(int devId)
     xboxpad.status = XBOXUSB_STATE_CONNECTED;
     xboxpad.controlEndp = UsbOpenEndpoint(devId, NULL);
 
-    end = (const u8 *)config + config->wTotalLength;
-    cur = intfPos != NULL ? (intfPos + intfPos[0]) : ((const u8 *)config + config->bLength);
+    cur = (const u8 *)config;
+    totalLen = (u16)cur[2] | ((u16)cur[3] << 8);
+    end = cur + totalLen;
+    cur = intfPos != NULL ? (intfPos + intfPos[0]) : (cur + cur[0]);
 
     while (cur + 2 <= end) {
         u8 dLen = cur[0];
@@ -225,17 +241,18 @@ static int usb_connect(int devId)
         if (dType == USB_DT_INTERFACE) {
             if (intfPos != NULL)
                 break;
-        } else if (dType == USB_DT_ENDPOINT && dLen >= sizeof(UsbEndpointDescriptor)) {
-            UsbEndpointDescriptor *endpoint = (UsbEndpointDescriptor *)cur;
-            if ((endpoint->bmAttributes & 0x03) == USB_ENDPOINT_XFER_INT) {
-                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && xboxpad.interruptEndp < 0) {
-                    u16 maxPkt = endpoint->wMaxPacketSizeLB | ((u16)endpoint->wMaxPacketSizeHB << 8);
-                    xboxpad.interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
-                    xboxpad.epIn = endpoint->bEndpointAddress;
+        } else if (dType == USB_DT_ENDPOINT && dLen >= 7) {
+            u8 epAddr = cur[2];
+            u8 epAttr = cur[3];
+            u16 maxPkt = (u16)cur[4] | ((u16)cur[5] << 8);
+            if ((epAttr & 0x03) == USB_ENDPOINT_XFER_INT) {
+                if ((epAddr & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && xboxpad.interruptEndp < 0) {
+                    xboxpad.interruptEndp = UsbOpenEndpointAligned(devId, (UsbEndpointDescriptor *)cur);
+                    xboxpad.epIn = epAddr;
                     xboxpad.packetSize = (maxPkt > 0 && maxPkt <= RAW_REPORT_SIZE) ? (u8)maxPkt : RAW_REPORT_SIZE;
-                } else if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && xboxpad.interruptOutEndp < 0) {
-                    xboxpad.interruptOutEndp = UsbOpenEndpointAligned(devId, endpoint);
-                    xboxpad.epOut = endpoint->bEndpointAddress;
+                } else if ((epAddr & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && xboxpad.interruptOutEndp < 0) {
+                    xboxpad.interruptOutEndp = UsbOpenEndpointAligned(devId, (UsbEndpointDescriptor *)cur);
+                    xboxpad.epOut = epAddr;
                 }
             }
         }
@@ -327,6 +344,26 @@ static void usb_data_cb(int resultCode, int bytes, void *arg)
     SignalSema(xboxpad.transferSema);
 }
 
+static void usb_cmd_cb(int resultCode, int bytes, void *arg)
+{
+    cmd_result = resultCode;
+    SignalSema(xboxpad.cmdSema);
+}
+
+static int xboxusb_wait_sema_timeout(int sema, int maxWaitMs)
+{
+    int elapsed = 0;
+
+    while (elapsed < maxWaitMs) {
+        if (PollSema(sema) == 0)
+            return 1;
+        DelayThread(2000);
+        elapsed += 2;
+    }
+
+    return 0;
+}
+
 static int xboxusb_send_raw_packet(const u8 *data, int len, int setSeq)
 {
     int ret;
@@ -334,26 +371,32 @@ static int xboxusb_send_raw_packet(const u8 *data, int len, int setSeq)
     if (xboxpad.interruptOutEndp < 0 || len <= 0 || len > RAW_REPORT_SIZE)
         return 0;
 
-    xboxusb_memset(usb_buf, 0, sizeof(usb_buf));
-    xboxusb_memcpy(usb_buf, data, len);
-    if (setSeq && len > 2)
-        usb_buf[2] = xboxpad.seq++;
+    while (PollSema(xboxpad.cmdSema) == 0)
+        ;
 
-    ret = UsbInterruptTransfer(xboxpad.interruptOutEndp, usb_buf, len, usb_data_cb, NULL);
+    xboxusb_memset(cmd_buf, 0, sizeof(cmd_buf));
+    xboxusb_memcpy(cmd_buf, data, len);
+    if (setSeq && len > 2)
+        cmd_buf[2] = xboxpad.seq++;
+
+    cmd_result = 1;
+    ret = UsbInterruptTransfer(xboxpad.interruptOutEndp, cmd_buf, len, usb_cmd_cb, NULL);
     if (ret != USB_RC_OK)
         return 0;
 
-    WaitSema(xboxpad.transferSema);
-    ret = usb_result == USB_RC_OK;
-    usb_result = 1;
+    if (!xboxusb_wait_sema_timeout(xboxpad.cmdSema, 120))
+        return 0;
 
-    return ret;
+    return cmd_result == USB_RC_OK;
 }
 
 static void xboxusb_send_init(void)
 {
     if ((xboxpad.status & XBOXUSB_STATE_CONFIGURED) == 0 || (xboxpad.status & XBOXUSB_STATE_INIT_SENT))
         return;
+
+    // Mark init sent BEFORE sending so we never loop-retry init if a dongle ignores OUT packets
+    xboxpad.status |= XBOXUSB_STATE_INIT_SENT;
 
     if (xboxpad.proto == XBOX_PROTO_ONE) {
         xboxusb_send_raw_packet(xboxone_power_on, sizeof(xboxone_power_on), 1);
@@ -367,8 +410,6 @@ static void xboxusb_send_init(void)
         xboxusb_send_raw_packet(xbox360w_presence, sizeof(xbox360w_presence), 0);
         xboxusb_send_raw_packet(xbox360w_led_p1, sizeof(xbox360w_led_p1), 0);
     }
-
-    xboxpad.status |= XBOXUSB_STATE_INIT_SENT;
 }
 
 static void xboxusb_poll_thread(void *arg)
@@ -380,40 +421,49 @@ static void xboxusb_poll_thread(void *arg)
             int reqLen;
             xboxusb_send_init();
 
+            while (PollSema(xboxpad.transferSema) == 0)
+                ;
+
             reqLen = (xboxpad.packetSize > 0 && xboxpad.packetSize <= RAW_REPORT_SIZE) ? xboxpad.packetSize : RAW_REPORT_SIZE;
             xboxusb_memset(usb_buf, 0, reqLen);
+            usb_result = 1;
             usb_bytes = 0;
 
             ret = UsbInterruptTransfer(xboxpad.interruptEndp, usb_buf, reqLen, usb_data_cb, NULL);
             if (ret == USB_RC_OK) {
-                WaitSema(xboxpad.transferSema);
-                if (usb_result == USB_RC_OK) {
-                    int gotLen = (usb_bytes > 0 && usb_bytes <= RAW_REPORT_SIZE) ? usb_bytes : reqLen;
+                if (xboxusb_wait_sema_timeout(xboxpad.transferSema, 250)) {
+                    if (usb_result == USB_RC_OK) {
+                        int gotLen = (usb_bytes > 0 && usb_bytes <= RAW_REPORT_SIZE) ? usb_bytes : reqLen;
 
-                    // Wireless Xbox 360 receiver presence notification: send P1 LED on connect
-                    if (xboxpad.proto == XBOX_PROTO_360W && gotLen >= 2 && (usb_buf[0] & 0x08)) {
-                        if (usb_buf[1] & 0x80)
-                            xboxusb_send_raw_packet(xbox360w_led_p1, sizeof(xbox360w_led_p1), 0);
-                        else {
+                        if (xboxpad.proto == XBOX_PROTO_360W && gotLen >= 2 && (usb_buf[0] & 0x08)) {
+                            if (usb_buf[1] & 0x80)
+                                xboxusb_send_raw_packet(xbox360w_led_p1, sizeof(xbox360w_led_p1), 0);
+                            else {
+                                WaitSema(xboxpad.sema);
+                                xboxusb_reset_ds2();
+                                SignalSema(xboxpad.sema);
+                            }
+                        } else if (xboxusb_is_input_packet(usb_buf, gotLen)) {
                             WaitSema(xboxpad.sema);
-                            xboxusb_reset_ds2();
+                            xboxpad.reportLen = (u8)gotLen;
+                            xboxusb_memset(xboxpad.report, 0, sizeof(xboxpad.report));
+                            xboxusb_memcpy(xboxpad.report, usb_buf, gotLen);
+                            xboxusb_translate_input(xboxpad.report, gotLen, &xboxpad.ds2);
                             SignalSema(xboxpad.sema);
                         }
-                    } else if (xboxusb_is_input_packet(usb_buf, gotLen)) {
-                        WaitSema(xboxpad.sema);
-                        xboxpad.reportLen = (u8)gotLen;
-                        xboxusb_memset(xboxpad.report, 0, sizeof(xboxpad.report));
-                        xboxusb_memcpy(xboxpad.report, usb_buf, gotLen);
-                        xboxusb_translate_input(xboxpad.report, gotLen, &xboxpad.ds2);
-                        SignalSema(xboxpad.sema);
+                        DelayThread(8000);
+                    } else {
+                        // Back off on USB error / STALL so IOP is never starved
+                        DelayThread(40000);
                     }
+                } else {
+                    DelayThread(16000);
                 }
-                usb_result = 1;
             } else {
-                DelayThread(5000);
+                DelayThread(40000);
             }
         } else {
-            DelayThread(10000);
+            DelayThread(20000);
         }
     }
 }
@@ -676,6 +726,7 @@ int _start(int argc, char *argv[])
 
     sema.initial = 0;
     xboxpad.transferSema = CreateSema(&sema);
+    xboxpad.cmdSema = CreateSema(&sema);
 
     UsbRegisterDriver(&usb_driver);
 
@@ -689,7 +740,7 @@ int _start(int argc, char *argv[])
         StartThread(tid, NULL);
 
     thread.thread = xboxusb_poll_thread;
-    thread.priority = 39;
+    thread.priority = 48;
     thread.stacksize = 0x800;
     tid = CreateThread(&thread);
     if (tid > 0)
