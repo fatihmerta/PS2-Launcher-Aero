@@ -44,7 +44,7 @@ int HttpSendGetRequest(s32 HttpSocket, const char *UserAgent, const char *host, 
 int HttpSendGetRequestRange(s32 HttpSocket, const char *UserAgent, const char *host, s8 *mode, const char *uri, u32 rangeStart, u32 rangeEnd, char *output, u16 *out_len);
 int HttpSendPostJsonRequest(s32 HttpSocket, const char *UserAgent, const char *host, s8 *mode, const char *uri, const char *body, u16 body_len, char *output, u16 *out_len);
 
-#define HTTP_CLIENT_SERVER_NAME_MAX 30
+#define HTTP_CLIENT_SERVER_NAME_MAX 64
 #define HTTP_CLIENT_USER_AGENT_MAX  16
 #define HTTP_CLIENT_URI_MAX         128
 #define HTTP_CLIENT_POST_BODY_MAX   8192

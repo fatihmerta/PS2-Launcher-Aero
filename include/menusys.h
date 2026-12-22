@@ -175,6 +175,35 @@ extern int gPS5FilesOpPercent;
 extern char gPS5FilesToast[96];
 extern unsigned int gPS5FilesToastFrame;
 
+typedef struct ps5_store_entry
+{
+    const char *name;
+    const char *category; // "APP", "EMU", "GAME", "SYS"
+    const char *desc;
+    const char *folder;   // Destination folder inside SMB APPS/
+    const char *uri;      // Path on downloads.ps2homebrewstore.com
+    unsigned int sizeKb;
+} ps5_store_entry_t;
+
+#define PS5_STORE_CATALOG_COUNT 16
+
+extern int gPS5StoreOpen;
+extern int gPS5StoreSelected;
+extern volatile int gPS5StoreBusy;
+extern volatile int gPS5StoreCancel;
+extern int gPS5StoreState; // 0=browse, 1=downloading/extracting, 2=done, 3=error
+extern int gPS5StoreProgress;
+extern char gPS5StoreStatusMsg[128];
+extern unsigned char gPS5StoreInstalled[PS5_STORE_CATALOG_COUNT];
+extern char gPS5AppsToast[96];
+extern unsigned int gPS5AppsToastFrame;
+
+const ps5_store_entry_t *ps5StoreGetCatalog(int *outCount);
+int ps5StoreIsSmbReady(void);
+void ps5StoreOpen(void);
+void ps5StoreClose(void);
+void ps5StoreStartDownload(int index);
+
 void ps5QueueAppsScan(int force);
 void ps5LaunchSelectedApp(void);
 void ps5PollXboxNavigation(void);

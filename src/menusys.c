@@ -24,8 +24,12 @@
 #include "include/util.h"
 #include "include/bdmsupport.h"
 #include "include/hddsupport.h"
+#include "httpclient.h"
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <kernel.h>
+#include <malloc.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1499,15 +1503,23 @@ static const char *ps5AppsBaseName(const char *path)
 static void ps5AppsJoinPath(char *dst, int dstSize, const char *dir, const char *name)
 {
     int len;
+    int isSmb;
 
     if (dstSize <= 0)
         return;
 
     len = strlen(dir);
-    if (len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\' || (dir[len - 1] == ':' && strncmp(dir, "pfs", 3) == 0)))
+    isSmb = (strncasecmp(dir, "smb", 3) == 0);
+    if (isSmb) {
+        if (len > 0 && (dir[len - 1] == '\\' || dir[len - 1] == '/' || dir[len - 1] == ':'))
+            snprintf(dst, dstSize, "%s%s", dir, name);
+        else
+            snprintf(dst, dstSize, "%s\\%s", dir, name);
+    } else if (len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\' || (dir[len - 1] == ':' && strncmp(dir, "pfs", 3) == 0))) {
         snprintf(dst, dstSize, "%s%s", dir, name);
-    else
+    } else {
         snprintf(dst, dstSize, "%s/%s", dir, name);
+    }
 }
 
 static int ps5AppsFindOrAddGroup(const char *title)
@@ -1797,7 +1809,11 @@ static void ps5AppsScanTask(void)
 
     eth = ethGetObject(0);
     if (eth != NULL && eth->enabled && gNetworkStartup == 0) {
-        ps5AppsScanRoot("SMB Network", "smb0:/");
+        char *ethPfx = eth->itemGetPrefix ? eth->itemGetPrefix(eth) : "smb0:";
+        if (ethPfx != NULL && ethPfx[0] != '\0')
+            ps5AppsScanRoot("SMB Network", ethPfx);
+        if (ethPfx == NULL || strcasecmp(ethPfx, "smb0:") != 0)
+            ps5AppsScanRoot("SMB Network", "smb0:");
     }
 
     // Also load any custom entries from classic OPL conf_apps.cfg files
@@ -1809,7 +1825,7 @@ static void ps5AppsScanTask(void)
     ps5AppsParseConfApps("mass0:/APPS/conf_apps.cfg");
     ps5AppsParseConfApps("pfs0:conf_apps.cfg");
     if (eth != NULL && eth->enabled && gNetworkStartup == 0)
-        ps5AppsParseConfApps("smb0:/conf_apps.cfg");
+        ps5AppsParseConfApps("smb0:conf_apps.cfg");
 
     if (gPS5AppsSelected >= gPS5AppsItemCount)
         gPS5AppsSelected = gPS5AppsItemCount > 0 ? gPS5AppsItemCount - 1 : 0;
@@ -2158,13 +2174,21 @@ static void ps5FilesSetToast(const char *msg)
 static void ps5FilesJoinPath(char *dst, int dstSize, const char *dir, const char *name)
 {
     int len;
+    int isSmb;
     if (dstSize <= 0)
         return;
     len = strlen(dir);
-    if (len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\' || (dir[len - 1] == ':' && strncmp(dir, "pfs", 3) == 0)))
+    isSmb = (strncasecmp(dir, "smb", 3) == 0);
+    if (isSmb) {
+        if (len > 0 && (dir[len - 1] == '\\' || dir[len - 1] == '/' || dir[len - 1] == ':'))
+            snprintf(dst, dstSize, "%s%s", dir, name);
+        else
+            snprintf(dst, dstSize, "%s\\%s", dir, name);
+    } else if (len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\' || (dir[len - 1] == ':' && strncmp(dir, "pfs", 3) == 0))) {
         snprintf(dst, dstSize, "%s%s", dir, name);
-    else
+    } else {
         snprintf(dst, dstSize, "%s/%s", dir, name);
+    }
 }
 
 static int ps5FilesTryOpenDir(const char *root, char *resolvedPath, int resolvedSize)
@@ -2273,7 +2297,7 @@ static void ps5FilesScanTask(void)
 
         eth = ethGetObject(0);
         if (eth != NULL && eth->enabled && gNetworkStartup == 0) {
-            ps5FilesAddDevice("SMB Network  (smb0:)", "smb0:/");
+            ps5FilesAddDevice("SMB Network  (smb0:)", "smb0:");
         }
     } else {
         char openPath[PS5_FILES_PATH_MAX];
@@ -2364,14 +2388,14 @@ static void ps5FilesGoUp(void)
 {
     char *colon;
     char *lastSlash;
+    char *lastBack;
     int len;
 
     if (gPS5FilesCurrentPath[0] == '\0')
         return;
 
     len = strlen(gPS5FilesCurrentPath);
-    while (len > 0 && gPS5FilesCurrentPath[len - 1] == '/') {
-        // Keep trailing slash only if right after colon check below
+    while (len > 0 && (gPS5FilesCurrentPath[len - 1] == '/' || gPS5FilesCurrentPath[len - 1] == '\\')) {
         if (len >= 2 && gPS5FilesCurrentPath[len - 2] == ':')
             break;
         gPS5FilesCurrentPath[--len] = '\0';
@@ -2380,11 +2404,13 @@ static void ps5FilesGoUp(void)
     colon = strchr(gPS5FilesCurrentPath, ':');
     if (colon == NULL) {
         gPS5FilesCurrentPath[0] = '\0';
-    } else if (colon[1] == '\0' || (colon[1] == '/' && colon[2] == '\0')) {
-        // Already at device root -> back to Device List
+    } else if (colon[1] == '\0' || ((colon[1] == '/' || colon[1] == '\\') && colon[2] == '\0')) {
         gPS5FilesCurrentPath[0] = '\0';
     } else {
         lastSlash = strrchr(gPS5FilesCurrentPath, '/');
+        lastBack = strrchr(gPS5FilesCurrentPath, '\\');
+        if (lastBack > lastSlash)
+            lastSlash = lastBack;
         if (lastSlash != NULL && lastSlash > colon + 1) {
             *lastSlash = '\0';
         } else if (lastSlash == colon + 1) {
@@ -2396,6 +2422,463 @@ static void ps5FilesGoUp(void)
 
     gPS5FilesSelected = 0;
     ps5QueueFilesScan(1);
+}
+
+// =========================================================================
+// BUILT-IN PS2 HOMEBREW STORE (Plain HTTP via PS2HomebrewStore.com -> SMB)
+// =========================================================================
+#define PS5_STORE_HOST          "downloads.ps2homebrewstore.com"
+#define PS5_STORE_FALLBACK_IP1  "104.21.33.146"
+#define PS5_STORE_FALLBACK_IP2  "172.67.146.105"
+#define PS5_STORE_PORT          80
+#define PS5_STORE_USER_AGENT    "OPL/1.2.0"
+#define PS5_STORE_CHUNK_SIZE    16384
+
+static const ps5_store_entry_t gPS5StoreCatalog[PS5_STORE_CATALOG_COUNT] = {
+    {"Apollo Save Tool",        "APP",  "Manage, decrypt & patch PS2 saves",         "APP_APOLLO",        "/SAS/APP_APOLLO.psu",                   1575},
+    {"wLaunchELF R3Z",          "APP",  "Classic PS2 file manager & ELF launcher",   "APP_WLE-R3Z",       "/SAS/APP_WLE-R3Z.psu",                   541},
+    {"GSM HDTV Selector",       "APP",  "Force 480p / 720p / 1080i video modes",     "APP_GSM",           "/SAS/APP_GSM.psu",                       170},
+    {"SMS Media Player",        "APP",  "Play AVI & MP3 media from USB or SMB",      "APP_SMS",           "/SAS/APP_SMS.psu",                       964},
+    {"NHDDL (Neutrino)",        "APP",  "Fast Neutrino ISO game launcher",           "APP_NHDDL",         "/SAS/APP_NHDDL.psu",                     522},
+    {"OPL 1.2.0 Beta",          "APP",  "Open PS2 Loader latest beta build",         "APP_OPL120B",       "/SAS/APP_OPL/APP_OPL120B2257.psu",      1500},
+    {"Memory Card Annihilator", "APP",  "Format & test PS1/PS2 memory cards",        "DST_MCA",           "/SAS/DST_MCA.psu",                       714},
+    {"ESR Launcher",            "APP",  "Boot ESR-patched DVD-R backup discs",       "APP_ESR-LAUNCHER",  "/SAS/APP_ESR-LAUNCHER.psu",             1115},
+    {"PS2Link",                 "APP",  "Network ELF loader for PC dev tools",       "DBG_PS2LINK",       "/SAS/DBG_PS2LINK.psu",                   153},
+    {"PicoDrive 2.05",          "EMU",  "Sega Genesis / Mega Drive emulator",        "EMU_PICODRIVE205",  "/SAS/EMU_PICODRIVE/EMU_PICODRIVE205.psu",1208},
+    {"DKWDRV (PS1)",            "EMU",  "PlayStation 1 disc & USB driver",           "PS1_DKWDRV",        "/SAS/PS1_DKWDRV.psu",                    922},
+    {"Super Mario 64 PS2",      "GAME", "Native PlayStation 2 port of SM64",         "GME_SM64",          "/SAS/GME_SM64.psu",                     6863},
+    {"Hermes",                  "GAME", "Retro 2D platformer homebrew game",         "GME_HERMES",        "/SAS/GME_HERMES.psu",                   2757},
+    {"OSDMenu",                 "SYS",  "Custom PS2 OSDSYS menu launcher",           "SYS_OSDMENU",       "/SAS/SYS_OSDMENU.psu",                   442},
+    {"PowerOff",                "SYS",  "Instant PS2 console power off utility",     "SYS_POWEROFF",      "/SAS/SYS_POWEROFF.psu",                  109},
+    {"Reboot",                  "SYS",  "Instant PS2 console restart utility",       "SYS_RESTART",       "/SAS/SYS_RESTART.psu",                   122},
+};
+
+int gPS5StoreOpen = 0;
+int gPS5StoreSelected = 0;
+volatile int gPS5StoreBusy = 0;
+volatile int gPS5StoreCancel = 0;
+int gPS5StoreState = 0;
+int gPS5StoreProgress = 0;
+char gPS5StoreStatusMsg[128] = "";
+unsigned char gPS5StoreInstalled[PS5_STORE_CATALOG_COUNT];
+char gPS5AppsToast[96] = "";
+unsigned int gPS5AppsToastFrame = 0;
+static int gPS5StoreDownloadIdx = -1;
+static int gPS5StoreInstalledDirty = 0;
+
+static void ps5AppsSetToast(const char *msg)
+{
+    extern int guiFrameId;
+    if (msg == NULL)
+        return;
+    strncpy(gPS5AppsToast, msg, sizeof(gPS5AppsToast) - 1);
+    gPS5AppsToast[sizeof(gPS5AppsToast) - 1] = '\0';
+    gPS5AppsToastFrame = guiFrameId;
+}
+
+const ps5_store_entry_t *ps5StoreGetCatalog(int *outCount)
+{
+    if (outCount != NULL)
+        *outCount = PS5_STORE_CATALOG_COUNT;
+    return gPS5StoreCatalog;
+}
+
+int ps5StoreIsSmbReady(void)
+{
+    item_list_t *eth = ethGetObject(0);
+    return (eth != NULL && eth->enabled && gNetworkStartup == 0);
+}
+
+static void ps5StoreBuildSmbAppsRoot(char *out, int outSize)
+{
+    item_list_t *eth = ethGetObject(0);
+    const char *pfx = (eth != NULL && eth->itemGetPrefix != NULL) ? eth->itemGetPrefix(eth) : "smb0:";
+    char clean[64];
+    int len;
+
+    if (pfx == NULL || pfx[0] == '\0')
+        pfx = "smb0:";
+
+    strncpy(clean, pfx, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+    len = strlen(clean);
+    while (len > 0 && (clean[len - 1] == '/' || clean[len - 1] == '\\'))
+        clean[--len] = '\0';
+
+    if (len > 0 && clean[len - 1] == ':')
+        snprintf(out, outSize, "%sAPPS", clean);
+    else
+        snprintf(out, outSize, "%s\\APPS", clean);
+}
+
+static void ps5StoreCheckInstalledTask(void)
+{
+    char appsRoot[128];
+    int i;
+
+    if (!ps5StoreIsSmbReady()) {
+        memset(gPS5StoreInstalled, 0, sizeof(gPS5StoreInstalled));
+        return;
+    }
+
+    ps5StoreBuildSmbAppsRoot(appsRoot, sizeof(appsRoot));
+    for (i = 0; i < PS5_STORE_CATALOG_COUNT; i++) {
+        char dirPath[192];
+        DIR *d;
+        snprintf(dirPath, sizeof(dirPath), "%s\\%s", appsRoot, gPS5StoreCatalog[i].folder);
+        d = opendir(dirPath);
+        if (d != NULL) {
+            closedir(d);
+            gPS5StoreInstalled[i] = 1;
+        } else {
+            gPS5StoreInstalled[i] = 0;
+        }
+    }
+}
+
+static int ps5StoreWriteAll(int fd, const char *buf, int len)
+{
+    int written = 0;
+    while (written < len) {
+        int r = write(fd, buf + written, len - written);
+        if (r <= 0)
+            return -1;
+        written += r;
+    }
+    return 0;
+}
+
+static s32 ps5StoreConnect(int *hostIdx)
+{
+    static char *hosts[3] = {PS5_STORE_HOST, PS5_STORE_FALLBACK_IP1, PS5_STORE_FALLBACK_IP2};
+    int start = (hostIdx != NULL && *hostIdx >= 0 && *hostIdx < 3) ? *hostIdx : 0;
+    int tries;
+
+    for (tries = 0; tries < 3; tries++) {
+        int idx = (start + tries) % 3;
+        s32 sock = HttpEstabConnection(hosts[idx], PS5_STORE_PORT);
+        if (sock >= 0) {
+            if (hostIdx != NULL)
+                *hostIdx = idx;
+            return sock;
+        }
+    }
+    return -1;
+}
+
+static int ps5StoreExtractPsuToSmb(const char *psuPath, const char *destDir, char *ioBuf, int ioBufSize)
+{
+    int inFd;
+    unsigned char hdr[512];
+    int extractedFiles = 0;
+    long fileTotalSize;
+
+    inFd = open(psuPath, O_RDONLY);
+    if (inFd < 0)
+        return -1;
+
+    fileTotalSize = lseek(inFd, 0, SEEK_END);
+    lseek(inFd, 0, SEEK_SET);
+    if (fileTotalSize < 1024) {
+        close(inFd);
+        return -2;
+    }
+
+    mkdir(destDir, 0777);
+
+    while (!gPS5StoreCancel) {
+        int r = read(inFd, hdr, 512);
+        unsigned int mode;
+        unsigned int size;
+        char entryName[36];
+        int n;
+
+        if (r < 512)
+            break;
+
+        mode = (unsigned int)hdr[0] | ((unsigned int)hdr[1] << 8);
+        size = (unsigned int)hdr[4] | ((unsigned int)hdr[5] << 8) | ((unsigned int)hdr[6] << 16) | ((unsigned int)hdr[7] << 24);
+
+        memset(entryName, 0, sizeof(entryName));
+        for (n = 0; n < 32 && hdr[64 + n] != 0; n++) {
+            char c = (char)hdr[64 + n];
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+                c = '_';
+            entryName[n] = c;
+        }
+
+        // Directory header (mode bit 0x0020): skip root dir, ".", ".."
+        if (mode & 0x0020)
+            continue;
+
+        if (size > 32 * 1024 * 1024)
+            break;
+
+        // Regular file entry: stream out to destDir\entryName
+        if (entryName[0] != '\0' && strcmp(entryName, ".") != 0 && strcmp(entryName, "..") != 0) {
+            char outPath[256];
+            int outFd;
+            unsigned int rem = size;
+
+            snprintf(outPath, sizeof(outPath), "%s\\%s", destDir, entryName);
+            outFd = open(outPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (outFd >= 0) {
+                while (rem > 0 && !gPS5StoreCancel) {
+                    int want = rem > (unsigned int)ioBufSize ? ioBufSize : (int)rem;
+                    int got = read(inFd, ioBuf, want);
+                    if (got <= 0)
+                        break;
+                    if (ps5StoreWriteAll(outFd, ioBuf, got) < 0) {
+                        close(outFd);
+                        close(inFd);
+                        return -3;
+                    }
+                    rem -= (unsigned int)got;
+                }
+                close(outFd);
+                if (rem == 0)
+                    extractedFiles++;
+            } else {
+                // Skip unreadable/unwritable entry payload safely
+                lseek(inFd, (off_t)size, SEEK_CUR);
+            }
+        } else {
+            lseek(inFd, (off_t)size, SEEK_CUR);
+        }
+
+        // PSU file payload is padded to 1024-byte blocks
+        {
+            unsigned int pad = (1024 - (size % 1024)) % 1024;
+            if (pad > 0)
+                lseek(inFd, (off_t)pad, SEEK_CUR);
+        }
+
+        if (fileTotalSize > 0) {
+            long pos = lseek(inFd, 0, SEEK_CUR);
+            int pct = 85 + (int)((pos * 15L) / fileTotalSize);
+            if (pct > 99) pct = 99;
+            gPS5StoreProgress = pct;
+        }
+    }
+
+    close(inFd);
+    return extractedFiles > 0 ? 0 : -4;
+}
+
+static void ps5StoreDownloadTask(void)
+{
+    int idx = gPS5StoreDownloadIdx;
+    const ps5_store_entry_t *item;
+    char appsRoot[128];
+    char tmpPsuPath[192];
+    char destDir[192];
+    char *buf = NULL;
+    int fd = -1;
+    s32 sock = -1;
+    int hostIdx = 0;
+    u32 offset = 0;
+    u32 expectedBytes;
+    int err = 0;
+
+    if (idx < 0 || idx >= PS5_STORE_CATALOG_COUNT || !ps5StoreIsSmbReady()) {
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "SMB not connected.");
+        gPS5StoreState = 3;
+        gPS5StoreBusy = 0;
+        return;
+    }
+
+    item = &gPS5StoreCatalog[idx];
+    expectedBytes = item->sizeKb * 1024U;
+    if (expectedBytes < 65536U)
+        expectedBytes = 65536U;
+
+    ps5StoreBuildSmbAppsRoot(appsRoot, sizeof(appsRoot));
+    mkdir(appsRoot, 0777);
+    snprintf(tmpPsuPath, sizeof(tmpPsuPath), "%s\\_store_tmp.psu", appsRoot);
+    snprintf(destDir, sizeof(destDir), "%s\\%s", appsRoot, item->folder);
+
+    buf = (char *)memalign(64, PS5_STORE_CHUNK_SIZE);
+    if (buf == NULL) {
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Out of memory.");
+        gPS5StoreState = 3;
+        gPS5StoreBusy = 0;
+        return;
+    }
+
+    fd = open(tmpPsuPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) {
+        free(buf);
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Cannot write to SMB APPS folder (check write permission).");
+        gPS5StoreState = 3;
+        gPS5StoreBusy = 0;
+        return;
+    }
+
+    snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Connecting to PS2HomebrewStore...");
+    gPS5StoreProgress = 2;
+
+    while (!gPS5StoreCancel && offset < 16U * 1024U * 1024U) {
+        s8 connMode = HTTP_CMODE_PERSISTENT;
+        u16 length = PS5_STORE_CHUNK_SIZE;
+        int res;
+        int statusCode;
+        int retry;
+
+        res = -1;
+        statusCode = 0;
+        for (retry = 0; retry < 3 && !gPS5StoreCancel; retry++) {
+            if (sock < 0) {
+                sock = ps5StoreConnect(&hostIdx);
+                if (sock < 0) {
+                    DelayThread(250000);
+                    continue;
+                }
+            }
+            connMode = HTTP_CMODE_PERSISTENT;
+            length = PS5_STORE_CHUNK_SIZE;
+            res = HttpSendGetRequestRange(sock, PS5_STORE_USER_AGENT, PS5_STORE_HOST, &connMode,
+                                          item->uri, offset, offset + PS5_STORE_CHUNK_SIZE - 1, buf, &length);
+            statusCode = HttpGetLastStatusCode();
+            if (connMode == HTTP_CMODE_CLOSED || res < 0) {
+                HttpCloseConnection(sock);
+                sock = -1;
+            }
+            if (res == 206 || res == 200 || res == 416 || statusCode == 404 || statusCode == 403 || (res == -EPIPE && length > 0))
+                break;
+            // Try next host on connection failure
+            hostIdx = (hostIdx + 1) % 3;
+            DelayThread(200000);
+        }
+
+        if (gPS5StoreCancel) {
+            err = -10;
+            break;
+        }
+
+        if (res == -EPIPE && length > 0)
+            res = 206;
+
+        if (res == 416 && offset > 0) {
+            err = 0;
+            break;
+        }
+
+        if (statusCode == 404 || statusCode == 403) {
+            err = -20;
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Server returned HTTP %d.", statusCode);
+            break;
+        }
+
+        if (!((res == 206 || (res == 200 && offset == 0)) && length > 0)) {
+            err = -30;
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Network error (HTTP %d / rc %d). Check internet & gateway.", statusCode, res);
+            break;
+        }
+
+        if (ps5StoreWriteAll(fd, buf, length) < 0) {
+            err = -40;
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "SMB write failed. Check share permissions.");
+            break;
+        }
+
+        offset += length;
+        {
+            int pct = (int)(((unsigned long long)offset * 84ULL) / (unsigned long long)expectedBytes);
+            if (pct > 84) pct = 84;
+            if (pct < 3) pct = 3;
+            gPS5StoreProgress = pct;
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Downloading %s (%lu / %u KB)...",
+                     item->name, (unsigned long)(offset / 1024U), item->sizeKb);
+        }
+
+        if (res == 200 || length < PS5_STORE_CHUNK_SIZE)
+            break;
+    }
+
+    if (sock >= 0) {
+        HttpCloseConnection(sock);
+        sock = -1;
+    }
+    close(fd);
+
+    if (gPS5StoreCancel) {
+        remove(tmpPsuPath);
+        free(buf);
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Download cancelled.");
+        gPS5StoreState = 3;
+        gPS5StoreBusy = 0;
+        return;
+    }
+
+    if (err == 0 && offset >= 1024) {
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Extracting to %s...", destDir);
+        gPS5StoreProgress = 86;
+        if (ps5StoreExtractPsuToSmb(tmpPsuPath, destDir, buf, PS5_STORE_CHUNK_SIZE) == 0) {
+            gPS5StoreInstalled[idx] = 1;
+            gPS5StoreInstalledDirty = 1;
+            gPS5StoreProgress = 100;
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Installed %s to SMB APPS!", item->name);
+            gPS5StoreState = 2;
+        } else {
+            snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Failed to extract PSU package to SMB.");
+            gPS5StoreState = 3;
+        }
+    } else if (err == 0) {
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Empty download received.");
+        gPS5StoreState = 3;
+    } else {
+        gPS5StoreState = 3;
+    }
+
+    remove(tmpPsuPath);
+    free(buf);
+    gPS5StoreBusy = 0;
+}
+
+void ps5StoreOpen(void)
+{
+    if (!ps5StoreIsSmbReady()) {
+        ps5AppsSetToast("Homebrew Store needs SMB (connect in Settings)");
+        return;
+    }
+    gPS5StoreOpen = 1;
+    gPS5StoreState = 0;
+    gPS5StoreProgress = 0;
+    gPS5StoreCancel = 0;
+    gPS5StoreStatusMsg[0] = '\0';
+    gPS5StoreInstalledDirty = 0;
+    ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5StoreCheckInstalledTask);
+}
+
+void ps5StoreClose(void)
+{
+    if (gPS5StoreBusy) {
+        gPS5StoreCancel = 1;
+        return;
+    }
+    gPS5StoreOpen = 0;
+    gPS5StoreState = 0;
+    if (gPS5StoreInstalledDirty) {
+        gPS5StoreInstalledDirty = 0;
+        ps5QueueAppsScan(1);
+    }
+}
+
+void ps5StoreStartDownload(int index)
+{
+    if (gPS5StoreBusy || index < 0 || index >= PS5_STORE_CATALOG_COUNT || !ps5StoreIsSmbReady())
+        return;
+    gPS5StoreDownloadIdx = index;
+    gPS5StoreBusy = 1;
+    gPS5StoreCancel = 0;
+    gPS5StoreState = 1;
+    gPS5StoreProgress = 0;
+    snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "Preparing download...");
+    if (ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5StoreDownloadTask) < 0) {
+        gPS5StoreBusy = 0;
+        gPS5StoreState = 3;
+        snprintf(gPS5StoreStatusMsg, sizeof(gPS5StoreStatusMsg), "IO queue busy. Try again.");
+    }
 }
 
 static int ps5FilesCopySingleFile(const char *srcPath, const char *dstPath)
@@ -4004,6 +4487,38 @@ void menuHandleInputMain()
             return;
         if (gPS5ActiveTab == 3 && gPS5FilesBusy)
             return;
+        if (gPS5ActiveTab == 2 && gPS5StoreOpen) {
+            if (gPS5StoreBusy || gPS5StoreState == 1) {
+                if (getKeyOn(KEY_CIRCLE)) {
+                    sfxPlay(SFX_CANCEL);
+                    gPS5StoreCancel = 1;
+                }
+                return;
+            }
+            if (gPS5StoreState == 2 || gPS5StoreState == 3) {
+                if (getKeyOn(KEY_CIRCLE) || getKeyOn(KEY_CROSS)) {
+                    sfxPlay(SFX_CONFIRM);
+                    gPS5StoreState = 0;
+                }
+                return;
+            }
+            setButtonDelay(KEY_UP, 120);
+            setButtonDelay(KEY_DOWN, 120);
+            if (getKey(KEY_UP)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5StoreSelected = gPS5StoreSelected > 0 ? gPS5StoreSelected - 1 : PS5_STORE_CATALOG_COUNT - 1;
+            } else if (getKey(KEY_DOWN)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5StoreSelected = (gPS5StoreSelected + 1) % PS5_STORE_CATALOG_COUNT;
+            } else if (getKeyOn(KEY_CROSS)) {
+                sfxPlay(SFX_CONFIRM);
+                ps5StoreStartDownload(gPS5StoreSelected);
+            } else if (getKeyOn(KEY_CIRCLE)) {
+                sfxPlay(SFX_CANCEL);
+                ps5StoreClose();
+            }
+            return;
+        }
         if (getKeyOn(KEY_L1)) {
             sfxPlay(SFX_CURSOR);
             if (gPS5ActiveTab == 1) {
@@ -4109,6 +4624,14 @@ void menuHandleInputMain()
                 if (gPS5AppsItemCount > 0) {
                     sfxPlay(SFX_CURSOR);
                     gPS5AppsSelected = gPS5AppsSelected + 1 < gPS5AppsItemCount ? gPS5AppsSelected + 1 : 0;
+                }
+            } else if (getKeyOn(KEY_TRIANGLE)) {
+                if (ps5StoreIsSmbReady()) {
+                    sfxPlay(SFX_CONFIRM);
+                    ps5StoreOpen();
+                } else {
+                    sfxPlay(SFX_MESSAGE);
+                    ps5AppsSetToast("Homebrew Store disabled: SMB not connected");
                 }
             } else if (getKeyOn(KEY_SQUARE)) {
                 if (!gPS5AppsLoading) {

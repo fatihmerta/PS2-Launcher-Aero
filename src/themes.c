@@ -1947,90 +1947,8 @@ void rmDrawRoundedCover(GSTEXTURE *cover, int x, int y, int w, int h, int r)
     }
 }
 
-static void rmDrawRoundedSquareThumbnail(GSTEXTURE *texture, int x, int y, int size, int r, u64 color)
+static void rmDrawRoundedBoxCoverWide(GSTEXTURE *texture, int x, int y, int w, int h, int r, int isHero)
 {
-    float u0 = 0.0f;
-    float v0 = 0.0f;
-    float u1;
-    float v1;
-    int X0, X1, X2, X3;
-    int Y0, Y1, Y2, Y3;
-    int tw, th, tr;
-    u64 maskColor = GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, 0x80);
-
-    if (!texture || !texture->Mem || texture->Width <= 0 || texture->Height <= 0 || size <= 0)
-        return;
-
-    initPS5MaskTextures();
-    texture->Filter = GS_FILTER_LINEAR;
-
-    u1 = texture->Width;
-    v1 = texture->Height;
-    if (texture->Width > texture->Height) {
-        float crop = texture->Height;
-        u0 = (texture->Width - crop) * 0.5f;
-        u1 = u0 + crop;
-    } else if (texture->Height > texture->Width) {
-        float crop = texture->Width;
-        v0 = (texture->Height - crop) * 0.22f;
-        v1 = v0 + crop;
-    }
-
-    if (r > size / 2)
-        r = size / 2;
-
-    thmDrawAeroGlassPanel(x - 3, y - 3, size + 6, size + 6, r + 2,
-                          GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, 0x7A),
-                          GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80),
-                          0x1C);
-
-    X0 = rmScaleX(x);
-    X1 = rmScaleX(x + r);
-    X2 = rmScaleX(x + size - r);
-    X3 = rmScaleX(x + size);
-    Y0 = rmScaleY(y);
-    Y1 = rmScaleY(y + r);
-    Y2 = rmScaleY(y + size - r);
-    Y3 = rmScaleY(y + size);
-
-    // CRITICAL for PS2 GS: 24-bit RGB covers (GS_PSM_CT24) have alpha=0x00 and get discarded if GS_ATEST_ON!
-    if ((texture->PSM == GS_PSM_CT32) || (texture->Clut && texture->ClutPSM == GS_PSM_CT32)) {
-        gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
-        gsKit_set_test(gsGlobal, GS_ATEST_ON);
-    } else {
-        gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
-        gsKit_set_test(gsGlobal, GS_ATEST_OFF);
-    }
-
-    gsKit_TexManager_bind(gsGlobal, texture);
-    gsKit_prim_sprite_texture(gsGlobal, texture,
-                              X0 + fRenderXOff, Y0 + fRenderYOff,
-                              u0, v0,
-                              X3 + fRenderXOff, Y3 + fRenderYOff,
-                              u1, v1, order, color);
-    order++;
-
-    tw = gPS5InvMaskTex.Width;
-    th = gPS5InvMaskTex.Height;
-    tr = tw / 4;
-
-    rmDrawRawQuad(&gPS5InvMaskTex, X0, Y0, X1, Y1, 0, 0, tr, tr, maskColor);
-    rmDrawRawQuad(&gPS5InvMaskTex, X2, Y0, X3, Y1, tw - tr, 0, tw, tr, maskColor);
-    rmDrawRawQuad(&gPS5InvMaskTex, X0, Y2, X1, Y3, 0, th - tr, tr, th, maskColor);
-    rmDrawRawQuad(&gPS5InvMaskTex, X2, Y2, X3, Y3, tw - tr, th - tr, tw, th, maskColor);
-
-    if (gAeroGlossTex.Mem) {
-        rmDrawRawQuad(&gAeroGlossTex, X0, Y0, X3, Y3, 0, 0, gAeroGlossTex.Width, gAeroGlossTex.Height,
-                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x1E));
-    }
-}
-
-static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, int w, int h, int r)
-{
-    float u0 = 0.0f;
-    float v0 = 0.0f;
-    float u1;
-    float v1;
     int X0, X1, X2, X3;
     int Y0, Y1, Y2, Y3;
     int tw, th, tr;
@@ -2042,22 +1960,10 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
     initPS5MaskTextures();
     texture->Filter = GS_FILTER_LINEAR;
 
-    u1 = texture->Width;
-    v1 = texture->Height;
-    if (texture->Width > texture->Height) {
-        float crop = texture->Height;
-        u0 = (texture->Width - crop) * 0.5f;
-        u1 = u0 + crop;
-    } else if (texture->Height > texture->Width) {
-        float crop = texture->Width;
-        v0 = (texture->Height - crop) * 0.22f;
-        v1 = v0 + crop;
-    }
-
     if (r > h / 2)
         r = h / 2;
-    if (r > 8)
-        r = 8;
+    if (r > 7)
+        r = 7;
 
     X0 = rmScaleX(rmWideScale(x));
     X1 = rmScaleX(rmWideScale(x + r));
@@ -2077,13 +1983,20 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
         gsKit_set_test(gsGlobal, GS_ATEST_OFF);
     }
 
+    // Draw FULL uncropped DVD cover art (0..Width, 0..Height)
     gsKit_TexManager_bind(gsGlobal, texture);
     gsKit_prim_sprite_texture(gsGlobal, texture,
                               X0 + fRenderXOff, Y0 + fRenderYOff,
-                              u0, v0,
+                              0.0f, 0.0f,
                               X3 + fRenderXOff, Y3 + fRenderYOff,
-                              u1, v1, order, gDefaultCol);
+                              (float)texture->Width, (float)texture->Height, order, gDefaultCol);
     order++;
+
+    // Subtle 2000s crystal DVD case spine hinge gleam on the left edge
+    rmDrawRect(rmWideScale(x + 2), y + 3, rmWideScale(3), h - 6,
+               GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, isHero ? 0x26 : 0x18));
+    rmDrawRect(rmWideScale(x + 5), y + 3, rmWideScale(1), h - 6,
+               GS_SETREG_RGBA(0x06, 0x2A, 0x52, isHero ? 0x20 : 0x14));
 
     tw = gPS5InvMaskTex.Width;
     th = gPS5InvMaskTex.Height;
@@ -2096,25 +2009,33 @@ static void rmDrawRoundedSquareThumbnailWide(GSTEXTURE *texture, int x, int y, i
 
     if (gAeroGlossTex.Mem) {
         rmDrawRawQuad(&gAeroGlossTex, X0, Y0, X3, Y3, 0, 0, gAeroGlossTex.Width, gAeroGlossTex.Height,
-                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x22));
+                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, isHero ? 0x22 : 0x18));
     }
 }
 
-static int ps5CarouselSquareWidthForHeight(int height)
+static int ps5CarouselBoxWidthForHeight(int height)
 {
     int aspectWidth = rmGetAspectWidth();
     extern int gVMode;
 
+    // Standard PS2 DVD case portrait aspect ratio is ~0.71 (140x200 / 135x190mm)
+    int boxW = (height * 71 + 50) / 100;
+
     if (aspectWidth <= 0)
-        return height;
+        return boxW;
 
     if (gVMode == 10 || gVMode == 11)
-        return (height * 78 + 50) / 100;
+        return (boxW * 78 + 50) / 100;
 
     if (gVMode == 0)
-        return (height * 108 + 50) / 100;
+        return (boxW * 104 + 50) / 100;
 
-    return (height * 4 + (aspectWidth / 2)) / aspectWidth;
+    return (boxW * 4 + (aspectWidth / 2)) / aspectWidth;
+}
+
+static int ps5CarouselSquareWidthForHeight(int height)
+{
+    return ps5CarouselBoxWidthForHeight(height);
 }
 
 int gPS5SettingsPage = 0; // 0 = Main Settings list, 1 = Display Settings sub-menu
@@ -2210,10 +2131,54 @@ void drawPS5FocusPointer(int x, int y)
         rmDrawPixmap(focusTex, x, y, ALIGN_LEFT | ALIGN_VCENTER, 16, 16, 1, GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80));
 }
 
+static void ps5BuildDeviceAssetPath(char *dst, int dstSize, const char *devicePrefix, const char *folder, const char *startup, const char *suffix)
+{
+    char prefix[128];
+    int len;
+
+    if (dst == NULL || dstSize <= 0)
+        return;
+    dst[0] = '\0';
+
+    if (startup == NULL || startup[0] == '\0')
+        return;
+
+    if (devicePrefix != NULL && devicePrefix[0] != '\0') {
+        strncpy(prefix, devicePrefix, sizeof(prefix) - 1);
+        prefix[sizeof(prefix) - 1] = '\0';
+    } else {
+        strcpy(prefix, "mass0:");
+    }
+
+    len = strlen(prefix);
+    while (len > 0 && (prefix[len - 1] == '/' || prefix[len - 1] == '\\')) {
+        prefix[--len] = '\0';
+    }
+
+    if (strncasecmp(prefix, "smb", 3) == 0) {
+        if (len > 0 && prefix[len - 1] == ':')
+            snprintf(dst, dstSize, "%s%s\\%s_%s", prefix, folder, startup, suffix);
+        else
+            snprintf(dst, dstSize, "%s\\%s\\%s_%s", prefix, folder, startup, suffix);
+    } else if (strncasecmp(prefix, "pfs", 3) == 0) {
+        if (len > 0 && prefix[len - 1] == ':')
+            snprintf(dst, dstSize, "%s%s/%s_%s", prefix, folder, startup, suffix);
+        else
+            snprintf(dst, dstSize, "%s/%s/%s_%s", prefix, folder, startup, suffix);
+    } else {
+        if (len > 0 && prefix[len - 1] == ':')
+            snprintf(dst, dstSize, "%s/%s/%s_%s", prefix, folder, startup, suffix);
+        else
+            snprintf(dst, dstSize, "%s/%s/%s_%s", prefix, folder, startup, suffix);
+    }
+}
+
 static int loadPS5CoverTexture(GSTEXTURE *texture, const char *path)
 {
     char pathNoExt[256];
+    char altPath[256];
     char *pDot;
+    char *pSlash;
     int i;
 
     if (!strncmp(path, "embedded:", 9)) {
@@ -2228,11 +2193,51 @@ static int loadPS5CoverTexture(GSTEXTURE *texture, const char *path)
     strncpy(pathNoExt, path, sizeof(pathNoExt) - 1);
     pathNoExt[sizeof(pathNoExt) - 1] = '\0';
 
+    // Only strip actual image extensions (never chop PS2 serial dots like SLUS_209.46_COV!)
     pDot = strrchr(pathNoExt, '.');
-    if (pDot)
-        *pDot = '\0';
+    pSlash = strrchr(pathNoExt, '/');
+    {
+        char *pBack = strrchr(pathNoExt, '\\');
+        if (pBack > pSlash)
+            pSlash = pBack;
+    }
+    if (pDot != NULL && (pSlash == NULL || pDot > pSlash)) {
+        if (strcasecmp(pDot, ".png") == 0 || strcasecmp(pDot, ".jpg") == 0 || strcasecmp(pDot, ".jpeg") == 0)
+            *pDot = '\0';
+    }
 
-    return texDiscoverLoad(texture, pathNoExt, -1);
+    if (texDiscoverLoad(texture, pathNoExt, -1) >= 0)
+        return 0;
+
+    // Fallback 1: toggle "dev:/ART" vs "dev:ART" for mass/pfs drivers
+    {
+        char *colon = strchr(pathNoExt, ':');
+        if (colon != NULL && strncasecmp(pathNoExt, "smb", 3) != 0) {
+            if (colon[1] == '/') {
+                int headLen = (int)(colon - pathNoExt) + 1;
+                snprintf(altPath, sizeof(altPath), "%.*s%s", headLen, pathNoExt, colon + 2);
+                if (texDiscoverLoad(texture, altPath, -1) >= 0)
+                    return 0;
+            } else if (colon[1] != '\0') {
+                int headLen = (int)(colon - pathNoExt) + 1;
+                snprintf(altPath, sizeof(altPath), "%.*s/%s", headLen, pathNoExt, colon + 1);
+                if (texDiscoverLoad(texture, altPath, -1) >= 0)
+                    return 0;
+            }
+        }
+    }
+
+    // Fallback 2: if _COV is missing, try _COV2 (back cover) before giving up
+    {
+        int len = strlen(pathNoExt);
+        if (len > 4 && strcasecmp(pathNoExt + len - 4, "_COV") == 0 && len + 2 < (int)sizeof(altPath)) {
+            snprintf(altPath, sizeof(altPath), "%s2", pathNoExt);
+            if (texDiscoverLoad(texture, altPath, -1) >= 0)
+                return 0;
+        }
+    }
+
+    return -1;
 }
 
 static void unloadPS5CoverTexture(net_req_t *entry)
@@ -2672,17 +2677,7 @@ static void triggerNetFetch(const char *title, const char *startup, const char *
 
     matchedPath[0] = '\0';
     if (allowDeviceProbe && startup && startup[0] != '\0') {
-        char prefix[128];
-        if (devicePrefix && devicePrefix[0] != '\0') {
-            strncpy(prefix, devicePrefix, sizeof(prefix) - 1);
-            prefix[sizeof(prefix) - 1] = '\0';
-            int len = strlen(prefix);
-            if (len > 0 && prefix[len - 1] == '/')
-                prefix[len - 1] = '\0';
-        } else {
-            strcpy(prefix, "mass0:");
-        }
-        snprintf(matchedPath, sizeof(matchedPath), "%s/ART/%s_COV.png", prefix, startup);
+        ps5BuildDeviceAssetPath(matchedPath, sizeof(matchedPath), devicePrefix, "ART", startup, "COV");
     }
     if (matchedPath[0] == '\0') {
         findBuiltInCoverForGame(title, matchedPath, sizeof(matchedPath));
@@ -2690,17 +2685,7 @@ static void triggerNetFetch(const char *title, const char *startup, const char *
 
     char logoPath[256] = {0};
     if (allowDeviceProbe && startup && startup[0] != '\0') {
-        char prefix[128];
-        if (devicePrefix && devicePrefix[0] != '\0') {
-            strncpy(prefix, devicePrefix, sizeof(prefix) - 1);
-            prefix[sizeof(prefix) - 1] = '\0';
-            int len = strlen(prefix);
-            if (len > 0 && prefix[len - 1] == '/')
-                prefix[len - 1] = '\0';
-        } else {
-            strcpy(prefix, "mass0:");
-        }
-        snprintf(logoPath, sizeof(logoPath), "%s/LOGO/%s_LOGO.png", prefix, startup);
+        ps5BuildDeviceAssetPath(logoPath, sizeof(logoPath), devicePrefix, "LOGO", startup, "LOGO");
     }
     strncpy(gNetCache[idx].logoPath, logoPath, sizeof(gNetCache[idx].logoPath) - 1);
     gNetCache[idx].logoPath[sizeof(gNetCache[idx].logoPath) - 1] = '\0';
@@ -2797,13 +2782,20 @@ static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_li
 
     cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
     if (cacheEntry != NULL) {
+        // If SMB startup ID was just resolved, upgrade cache entry without clearing all other covers!
+        if (allowCardDeviceProbe && startup != NULL && startup[0] != '\0' && cacheEntry->startup[0] == '\0') {
+            triggerNetFetch(title, startup, prefix, allowCardDeviceProbe);
+            cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
+            if (cacheEntry == NULL)
+                return NULL;
+        }
         if (cacheEntry->state == 2 && (cacheEntry->coverPath[0] == '\0' || (gPS5ShowGamesLogo && cacheEntry->logoPath[0] == '\0')))
             ps5QueueArtworkStartupResolve(list, sourceId, startup);
         if (cacheEntry->state == 2 && cacheEntry->coverPath[0] != '\0') {
             cacheEntry->lastCoverFrame = gPS5TextureFrame;
             if (cacheEntry->hasTex == 0 && !isUnplugged && gPS5CarouselNavInterrupt <= 0 && gPS5TextureLoadsThisFrame < PS5_MAX_TEXTURE_LOADS_PER_FRAME) {
-                gPS5TextureLoadsThisFrame++;
-                ps5QueueTextureLoad(cacheEntry, 0);
+                if (ps5QueueTextureLoad(cacheEntry, 0))
+                    gPS5TextureLoadsThisFrame++;
             }
         }
         return cacheEntry;
@@ -2811,9 +2803,12 @@ static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_li
 
     if (!isUnplugged && gPS5CarouselNavInterrupt <= 0 && gPS5TextureLoadsThisFrame < PS5_MAX_TEXTURE_LOADS_PER_FRAME) {
         ps5QueueArtworkStartupResolve(list, sourceId, startup);
-        gPS5TextureLoadsThisFrame++;
         triggerNetFetch(title, startup, prefix, allowCardDeviceProbe);
         cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
+        if (cacheEntry != NULL && cacheEntry->hasTex == 0 && cacheEntry->coverPath[0] != '\0') {
+            if (ps5QueueTextureLoad(cacheEntry, 0))
+                gPS5TextureLoadsThisFrame++;
+        }
     }
 
     return cacheEntry;
@@ -3217,35 +3212,26 @@ void drawPS5GameHeaderArtwork(const char *title, int x, int y, int w, int h)
 {
     net_req_t *entry = findNetCacheEntry(title);
     u8 cardR, cardG, cardB, bgR, bgG, bgB;
-    extern int gVMode;
-    int useWideSquare = (gVMode == 10 || gVMode == 11);
-    int drawW = useWideSquare ? ((h * 78 + 50) / 100) : h;
+    int drawW = ps5CarouselBoxWidthForHeight(h);
 
     if (entry && entry->coverPath[0] != '\0') {
         entry->lastCoverFrame = gPS5TextureFrame;
         if (entry->hasTex == 0 && gPS5TextureLoadsThisFrame < PS5_MAX_TEXTURE_LOADS_PER_FRAME) {
-            gPS5TextureLoadsThisFrame++;
-            ps5QueueTextureLoad(entry, 0);
+            if (ps5QueueTextureLoad(entry, 0))
+                gPS5TextureLoadsThisFrame++;
         }
 
         if (entry->hasTex == 1) {
-            if (useWideSquare) {
-                thmDrawAeroGlassPanelWide(x - 3, y - 3, drawW + 6, h + 6, 8,
-                                          GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, 0x7A),
-                                          GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x1A);
-                rmDrawRoundedSquareThumbnailWide(&entry->coverTex, x, y, drawW, h, 5);
-            } else {
-                rmDrawRoundedSquareThumbnail(&entry->coverTex, x, y, h, 5, gDefaultCol);
-            }
+            thmDrawAeroGlassPanelWide(x - 3, y - 3, drawW + 6, h + 6, 8,
+                                      GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, 0x7A),
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x1A);
+            rmDrawRoundedBoxCoverWide(&entry->coverTex, x, y, drawW, h, 5, 1);
             return;
         }
     }
 
     getGameColors(title, &cardR, &cardG, &cardB, &bgR, &bgG, &bgB);
-    if (useWideSquare)
-        thmDrawAeroGlassPanelWide(x, y, drawW, h, 6, GS_SETREG_RGBA(cardR, cardG, cardB, 0x74), GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x76), 0x42);
-    else
-        thmDrawAeroGlassPanel(x, y, h, h, 6, GS_SETREG_RGBA(cardR, cardG, cardB, 0x74), GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x76), 0x42);
+    thmDrawAeroGlassPanelWide(x, y, drawW, h, 6, GS_SETREG_RGBA(cardR, cardG, cardB, 0x74), GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x76), 0x42);
 }
 
 int thmDrawAeroIconAndText(int iconId, const char *text, int font, int x, int y, u64 textColor, int iconAlpha)
@@ -3702,6 +3688,21 @@ void ps5MoveAlphabetGame(int direction)
 }
 
 
+static void ps5RefreshUnresolvedCacheEntries(void)
+{
+    int i;
+    for (i = 0; i < gNetCacheCount; i++) {
+        if (gNetCache[i].startup[0] == '\0' || gNetCache[i].hasTex == -1) {
+            unloadPS5CoverTexture(&gNetCache[i]);
+            unloadPS5LogoTexture(&gNetCache[i]);
+            gNetCache[i].coverPath[0] = '\0';
+            gNetCache[i].logoPath[0] = '\0';
+            gNetCache[i].hasTex = 0;
+            gNetCache[i].hasLogoTex = 0;
+        }
+    }
+}
+
 static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, struct theme_element *elem)
 {
     // Initialize Fonts and Mask Textures if not loaded
@@ -3712,7 +3713,7 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
     ps5RecoverTimedOutTextureLoad();
     if (gPS5ArtworkResolveDirty) {
         gPS5ArtworkResolveDirty = 0;
-        clearNetCache();
+        ps5RefreshUnresolvedCacheEntries();
     }
 
     static unsigned int lastBdmEventGeneration = 0;
@@ -3927,10 +3928,12 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             int centerIndex = (int)(gPS5AnimPos + 0.5f);
             int renderStart = centerIndex - 4;
             int renderEnd = centerIndex + 4;
-            int maxCardHeight = 158;
-            int minCardHeight = 104;
-            int maxCardWidth = ps5CarouselSquareWidthForHeight(maxCardHeight);
-            float itemStep = (float)((maxCardWidth * 84) / 100 + 22);
+            // True portrait PS2 DVD box art proportions (hero ~122x172, side ~84x118)
+            int maxCardHeight = 172;
+            int minCardHeight = 118;
+            int maxCardWidth = ps5CarouselBoxWidthForHeight(maxCardHeight);
+            float itemStep = (float)(maxCardWidth - 4);
+            if (itemStep < 108.0f) itemStep = 108.0f;
             float carouselCenterX = 292.0f;
             int pass;
 
@@ -3970,14 +3973,14 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
 
                                 if (cx > -80.0f && cx < 570.0f) {
                                     int height = (int)((float)minCardHeight + t * (float)(maxCardHeight - minCardHeight));
-                                    int width = ps5CarouselSquareWidthForHeight(height);
+                                    int width = ps5CarouselBoxWidthForHeight(height);
                                     int hw = width / 2;
                                     int x1 = (int)cx - hw;
-                                    // Vertically center smaller cards along hero midline, with gentle float on focused card
+                                    // Vertically center smaller DVD boxes along hero midline, with gentle float on focused box
                                     int floatOff = isHeroPass ? (int)(sinf((float)guiFrameId * 0.055f) * 3.0f) : 0;
-                                    int y1 = 86 + (maxCardHeight - height) / 2 + floatOff;
+                                    int y1 = 76 + (maxCardHeight - height) / 2 + floatOff;
 
-                                    int cardAlpha = (int)(0x54 + t * (0x7C - 0x54));
+                                    int cardAlpha = (int)(0x58 + t * (0x7C - 0x58));
                                     u8 cR, cG, cB, bR, bG, bB;
                                     int hasCover = 0;
 
@@ -3986,30 +3989,38 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                                     if (cacheEntry && cacheEntry->state == 2 && cacheEntry->coverPath[0] != '\0')
                                         hasCover = (cacheEntry->hasTex == 1);
 
-                                    // Radiant Frutiger Aero crystal halo behind the focused hero card
+                                    // Radiant Frutiger Aero crystal halo behind the focused hero DVD case
                                     if (isHeroPass) {
-                                        thmDrawAeroGlow((int)cx, y1 + height / 2, width + 64, height + 54,
-                                                        GS_SETREG_RGBA(0xB8, 0xFA, 0xFF, 0x48));
+                                        thmDrawAeroGlow((int)cx, y1 + height / 2, width + 66, height + 54,
+                                                        GS_SETREG_RGBA(0xB8, 0xFA, 0xFF, 0x4A));
                                     }
 
                                     if (gPS5ShowCoverImages && hasCover && cacheEntry) {
                                         int bezelPad = isHeroPass ? 6 : 4;
-                                        thmDrawAeroGlassPanelWide(x1 - bezelPad, y1 - bezelPad, width + bezelPad * 2, height + bezelPad * 2, 13,
-                                                                  GS_SETREG_RGBA(0xF0, 0xFB, 0xFF, isHeroPass ? 0x7E : 0x62),
+                                        // Crystal-clear 2000s PS2 DVD jewel case frame
+                                        thmDrawAeroGlassPanelWide(x1 - bezelPad, y1 - bezelPad, width + bezelPad * 2, height + bezelPad * 2, 11,
+                                                                  GS_SETREG_RGBA(0xEE, 0xFA, 0xFF, isHeroPass ? 0x7E : 0x62),
                                                                   isHeroPass ? GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80) : GS_SETREG_RGBA(0xDC, 0xF6, 0xFF, 0x6A),
                                                                   isHeroPass ? 0x26 : 0x1A);
-                                        rmDrawRoundedSquareThumbnailWide(&cacheEntry->coverTex, x1, y1, width, height, 8);
+                                        rmDrawRoundedBoxCoverWide(&cacheEntry->coverTex, x1, y1, width, height, 6, isHeroPass);
                                     } else {
-                                        // Cute glossy Frutiger Aero jewel tile when no cover image is present
+                                        // Cute glossy Frutiger Aero PS2 DVD case tile when no cover image is present
                                         int bezelPad = isHeroPass ? 5 : 3;
-                                        thmDrawAeroGlassPanelWide(x1 - bezelPad, y1 - bezelPad, width + bezelPad * 2, height + bezelPad * 2, 13,
+                                        int headerH = isHeroPass ? 18 : 13;
+                                        thmDrawAeroGlassPanelWide(x1 - bezelPad, y1 - bezelPad, width + bezelPad * 2, height + bezelPad * 2, 11,
                                                                   GS_SETREG_RGBA(0xF0, 0xFB, 0xFF, isHeroPass ? 0x7A : 0x56),
                                                                   GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, isHeroPass ? 0x80 : 0x62),
                                                                   0x18);
-                                        thmDrawAeroGlassPanelWide(x1, y1, width, height, 10,
+                                        thmDrawAeroGlassPanelWide(x1, y1, width, height, 8,
                                                                   GS_SETREG_RGBA(cR, cG, cB, cardAlpha),
                                                                   GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x76),
                                                                   0x4C);
+                                        // Classic PlayStation 2 DVD box header band on placeholder cases
+                                        rmDrawRect(rmWideScale(x1 + 2), y1 + 2, rmWideScale(width - 4), headerH,
+                                                   GS_SETREG_RGBA(0x06, 0x26, 0x56, isHeroPass ? 0x68 : 0x4E));
+                                        fntRenderString(gPS5SmallFont, (int)cx, y1 + 2 + headerH / 2,
+                                                        ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "PS2",
+                                                        AERO_FONT_RGBA(0xD8, 0xF4, 0xFF, isHeroPass ? 0x80 : 0x64));
 
                                         // Extract initials cleanly
                                         char initials[8];
@@ -4041,7 +4052,7 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                                         if (initCount > 0) {
                                             initials[initCount] = '\0';
                                             thmDrawAeroTextShadow(isHeroPass ? gPS5TitleFont : gPS5HeaderFont,
-                                                                  (int)cx, y1 + height / 2,
+                                                                  (int)cx, y1 + headerH + (height - headerH) / 2,
                                                                   ALIGN_CENTER | ALIGN_VCENTER, 0, 0, initials,
                                                                   AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80),
                                                                   AERO_FONT_RGBA(0x06, 0x36, 0x66, 0x52));
@@ -4072,9 +4083,9 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
                 char devText[64];
                 char countBadge[32];
                 int infoX = 34;
-                int infoY = 274;
+                int infoY = 266;
                 int infoW = 514;
-                int infoH = 124;
+                int infoH = 128;
                 int titleFont = gPS5TitleFont;
                 int sourceId;
                 item_list_t *support = resolveThemeGameItem(menu->item->userdata, selectedVisibleItem->item.id, &sourceId);
@@ -4363,11 +4374,177 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
         drawAeroFooterBar();
         {
             int hasApps = (!gPS5AppsLoading && gPS5AppsItemCount > 0);
+            int smbReady = ps5StoreIsSmbReady();
             int nextX = thmDrawAeroIconAndText(CROSS_ICON, "Open", gPS5SemiBoldFont, 54, footerY,
                                                hasApps ? AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80) : AERO_FONT_RGBA(0x52, 0x7A, 0x9C, 0x58),
                                                hasApps ? 0x80 : 0x48);
-            thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SemiBoldFont, nextX + 26, footerY,
+            nextX = thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SemiBoldFont, nextX + 22, footerY,
+                                           AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            thmDrawAeroRightIconAndText(TRIANGLE_ICON, smbReady ? "Homebrew Store" : "Store (SMB Off)", gPS5SemiBoldFont,
+                                        screenWidth - 54, footerY,
+                                        smbReady ? AERO_FONT_RGBA(0x0A, 0x5A, 0x88, 0x80) : AERO_FONT_RGBA(0x58, 0x7E, 0x9C, 0x54),
+                                        smbReady ? 0x80 : 0x44);
+        }
+
+        // Apps Toast Notification (e.g. Store requires SMB)
+        if (gPS5AppsToastFrame && guiFrameId >= (int)gPS5AppsToastFrame && guiFrameId - (int)gPS5AppsToastFrame < 140) {
+            int tw = rmUnScaleX(fntCalcDimensions(gPS5SmallFont, gPS5AppsToast)) + 36;
+            if (tw < 220) tw = 220;
+            if (tw > 500) tw = 500;
+            int tx = (screenWidth - tw) / 2;
+            int ty = 328;
+            thmDrawAeroGlassPanel(tx, ty, tw, 36, 12,
+                                  GS_SETREG_RGBA(0x0E, 0x7A, 0xBA, 0x7B),
+                                  GS_SETREG_RGBA(0xEA, 0xFA, 0xFF, 0x80), 0x42);
+            fntRenderString(gPS5SmallFont, tx + tw / 2, ty + 18, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, gPS5AppsToast,
+                            AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+        } else if (gPS5AppsToastFrame && guiFrameId - (int)gPS5AppsToastFrame >= 140) {
+            gPS5AppsToastFrame = 0;
+        }
+
+        // Built-in Frutiger Aero PS2 Homebrew Store Overlay (SMB Only)
+        if (gPS5StoreOpen) {
+            int storeCount = 0;
+            const ps5_store_entry_t *catalog = ps5StoreGetCatalog(&storeCount);
+            int sTop = 74;
+            int sBottom = 368;
+            int sRowY = 98;
+            int sRowStep = 38;
+            int sScroll = 0;
+            int sIdx;
+
+            rmDrawRect(0, 0, screenWidth, screenHeight, GS_SETREG_RGBA(0x04, 0x2E, 0x56, 0x44));
+            thmDrawAeroGlassPanel(34, 22, screenWidth - 68, 44, 14,
+                                  GS_SETREG_RGBA(0xE8, 0xFA, 0xFF, 0x78),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x3A);
+            fntRenderString(gPS5HeaderFont, 54, 44, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "PS2 Homebrew Store",
+                            AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
+            thmDrawAeroGlassPanel(screenWidth - 184, 31, 134, 26, 10,
+                                  GS_SETREG_RGBA(0x14, 0xB8, 0x98, 0x78),
+                                  GS_SETREG_RGBA(0xE8, 0xFF, 0xFA, 0x80), 0x42);
+            fntRenderString(gPS5SmallFont, screenWidth - 117, 44, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Save -> SMB",
+                            AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+
+            thmDrawAeroGlassPanel(34, sTop, screenWidth - 68, sBottom - sTop, 16,
+                                  GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x74),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x30);
+
+            if (sRowY + gPS5StoreSelected * sRowStep > sBottom - 34)
+                sScroll = sRowY + gPS5StoreSelected * sRowStep - (sBottom - 34);
+            else if (sRowY + gPS5StoreSelected * sRowStep < sTop + 26)
+                sScroll = sRowY + gPS5StoreSelected * sRowStep - (sTop + 26);
+            sRowY -= sScroll;
+
+            for (sIdx = 0; sIdx < storeCount; sIdx++) {
+                int sy = sRowY + sIdx * sRowStep;
+                int focused = (sIdx == gPS5StoreSelected);
+                const ps5_store_entry_t *ent = &catalog[sIdx];
+                u64 catCol = GS_SETREG_RGBA(0x14, 0x9A, 0xE6, 0x7A);
+                char sizeBuf[24];
+
+                if (sy < sTop + 18 || sy > sBottom - 18)
+                    continue;
+
+                if (strcmp(ent->category, "EMU") == 0)
+                    catCol = GS_SETREG_RGBA(0x8A, 0x64, 0xE6, 0x7A);
+                else if (strcmp(ent->category, "GAME") == 0)
+                    catCol = GS_SETREG_RGBA(0x18, 0xBC, 0x88, 0x7A);
+                else if (strcmp(ent->category, "SYS") == 0)
+                    catCol = GS_SETREG_RGBA(0xEA, 0x6E, 0x78, 0x7A);
+
+                if (focused)
+                    thmDrawAeroPill(46, sy - 16, screenWidth - 92, 32, 1);
+
+                thmDrawAeroGlassPanel(54, sy - 10, 44, 20, 7,
+                                      focused ? GS_SETREG_RGBA(0xF0, 0xFC, 0xFF, 0x7E) : catCol,
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7E), 0x36);
+                fntRenderString(gPS5SmallFont, 76, sy, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, ent->category,
+                                focused ? AERO_FONT_RGBA(0x06, 0x4C, 0x8E, 0x80) : AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+
+                fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, 108, sy, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, ent->name,
+                                focused ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0A, 0x3A, 0x6A, 0x80));
+
+                if (gPS5StoreInstalled[sIdx]) {
+                    thmDrawAeroGlassPanel(screenWidth - 190, sy - 10, 70, 20, 8,
+                                          GS_SETREG_RGBA(0x16, 0xBC, 0x82, 0x7C),
+                                          GS_SETREG_RGBA(0xE8, 0xFF, 0xF4, 0x80), 0x3E);
+                    fntRenderString(gPS5SmallFont, screenWidth - 155, sy, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "SAVED",
+                                    AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+                }
+
+                if (ent->sizeKb >= 1024)
+                    snprintf(sizeBuf, sizeof(sizeBuf), "%.1f MB", (float)ent->sizeKb / 1024.0f);
+                else
+                    snprintf(sizeBuf, sizeof(sizeBuf), "%u KB", ent->sizeKb);
+                fntRenderString(gPS5SmallFont, screenWidth - 56, sy, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, sizeBuf,
+                                focused ? AERO_FONT_RGBA(0xE8, 0xFA, 0xFF, 0x80) : AERO_FONT_RGBA(0x16, 0x5C, 0x90, 0x80));
+            }
+
+            // Description Ribbon
+            thmDrawAeroGlassPanel(34, 374, screenWidth - 68, 28, 10,
+                                  GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x74),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7E), 0x26);
+            if (gPS5StoreSelected >= 0 && gPS5StoreSelected < storeCount) {
+                char descLine[128];
+                snprintf(descLine, sizeof(descLine), "%s  (smb0:APPS\\%s)", catalog[gPS5StoreSelected].desc, catalog[gPS5StoreSelected].folder);
+                fntFitString(gPS5SmallFont, descLine, screenWidth - 104);
+                fntRenderString(gPS5SmallFont, 52, 388, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, descLine,
+                                AERO_FONT_RGBA(0x0B, 0x52, 0x88, 0x80));
+            }
+
+            drawAeroFooterBar();
+            thmDrawAeroIconAndText(CROSS_ICON, "Download & Install", gPS5SemiBoldFont, 54, footerY,
                                    AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            thmDrawAeroRightIconAndText(CIRCLE_ICON, "Close", gPS5SemiBoldFont, screenWidth - 54, footerY,
+                                        AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+
+            // Download / Extract / Result Modal
+            if (gPS5StoreState != 0) {
+                int dlgW = 468;
+                int dlgH = 162;
+                int dlgX = (screenWidth - dlgW) / 2;
+                int dlgY = (screenHeight - dlgH) / 2;
+                char msg[128];
+
+                rmDrawRect(0, 0, screenWidth, screenHeight, GS_SETREG_RGBA(0x04, 0x2A, 0x4E, 0x4C));
+                thmDrawAeroGlassPanel(dlgX, dlgY, dlgW, dlgH, 16,
+                                      GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x7D),
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x3C);
+
+                fntRenderString(gPS5HeaderFont, dlgX + 24, dlgY + 24, ALIGN_LEFT, 0, 0,
+                                gPS5StoreState == 1 ? "Installing Homebrew" : (gPS5StoreState == 2 ? "Install Complete!" : "Store Notice"),
+                                gPS5StoreState == 3 ? AERO_FONT_RGBA(0xA8, 0x20, 0x3A, 0x80) : AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
+
+                strncpy(msg, gPS5StoreStatusMsg, sizeof(msg) - 1);
+                msg[sizeof(msg) - 1] = '\0';
+                fntFitString(gPS5RegFont, msg, dlgW - 48);
+                fntRenderString(gPS5RegFont, dlgX + 24, dlgY + 62, ALIGN_LEFT, dlgW - 48, 36, msg,
+                                AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+
+                if (gPS5StoreState == 1 || gPS5StoreState == 2) {
+                    int trackX = dlgX + 24;
+                    int trackY = dlgY + 102;
+                    int trackW = dlgW - 48;
+                    int trackH = 14;
+                    int pct = gPS5StoreProgress;
+                    if (pct < 0) pct = 0;
+                    if (pct > 100) pct = 100;
+                    thmDrawAeroGlassPanel(trackX, trackY, trackW, trackH, 7,
+                                          GS_SETREG_RGBA(0xC2, 0xE6, 0xF8, 0x78),
+                                          GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x26);
+                    if (pct > 0) {
+                        int barW = (trackW * pct) / 100;
+                        if (barW < 10) barW = 10;
+                        thmDrawAeroGlassPanel(trackX, trackY, barW, trackH, 7,
+                                              GS_SETREG_RGBA(0x14, 0xC6, 0xA8, 0x7C),
+                                              GS_SETREG_RGBA(0xEC, 0xFF, 0xFA, 0x80), 0x4E);
+                    }
+                }
+
+                thmDrawAeroRightIconAndText(CIRCLE_ICON, gPS5StoreState == 1 ? "Cancel" : "OK", gPS5SemiBoldFont,
+                                            dlgX + dlgW - 24, dlgY + dlgH - 22,
+                                            AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            }
         }
 
         if (gPS5AppsLoading)

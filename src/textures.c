@@ -4,6 +4,15 @@
 #include "include/ioman.h"
 #include <png.h>
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_FAILURE_STRINGS
+#define STBI_NO_SIMD
+#include "include/stb_image.h"
+
 extern int debugOpenProbe(const char *path);
 
 extern void *loader_png;
@@ -390,6 +399,201 @@ static void texReadData(GSTEXTURE *texture, png_structp pngPtr, png_infop infoPt
     png_read_end(pngPtr, NULL);
 }
 
+static int texComputeDownscaledDims(int srcW, int srcH, int maxW, int maxH, int *dstW, int *dstH)
+{
+    int w = srcW;
+    int h = srcH;
+
+    if (w <= 0 || h <= 0)
+        return 0;
+
+    if (w <= maxW && h <= maxH) {
+        *dstW = w;
+        *dstH = h;
+        return 0;
+    }
+
+    if ((long long)w * maxH >= (long long)h * maxW) {
+        *dstW = maxW;
+        *dstH = (int)(((long long)h * maxW + (w / 2)) / w);
+    } else {
+        *dstH = maxH;
+        *dstW = (int)(((long long)w * maxH + (h / 2)) / h);
+    }
+
+    if (*dstW < 1) *dstW = 1;
+    if (*dstH < 1) *dstH = 1;
+    return 1;
+}
+
+static int texLoadJpegMem(GSTEXTURE *texture, const unsigned char *buf, int bufSize)
+{
+    int srcW = 0, srcH = 0, comp = 0;
+    unsigned char *rgb;
+    int dstW, dstH;
+    int needScale;
+    size_t size;
+
+    rgb = stbi_load_from_memory(buf, bufSize, &srcW, &srcH, &comp, 3);
+    if (!rgb || srcW <= 0 || srcH <= 0) {
+        if (rgb)
+            stbi_image_free(rgb);
+        return ERR_BAD_FILE;
+    }
+
+    needScale = texComputeDownscaledDims(srcW, srcH, 320, 448, &dstW, &dstH);
+    texture->Width = dstW;
+    texture->Height = dstH;
+    texture->PSM = GS_PSM_CT24;
+
+    if (texSizeValidate(texture->Width, texture->Height, texture->PSM) < 0) {
+        stbi_image_free(rgb);
+        return ERR_BAD_DIMENSION;
+    }
+
+    size = gsKit_texture_size_ee(texture->Width, texture->Height, texture->PSM);
+    texture->Mem = memalign(128, size);
+    if (!texture->Mem) {
+        stbi_image_free(rgb);
+        return ERR_BAD_FILE;
+    }
+
+    if (!needScale) {
+        memcpy(texture->Mem, rgb, (size_t)dstW * (size_t)dstH * 3);
+    } else {
+        unsigned char *dst = (unsigned char *)texture->Mem;
+        int y, x;
+        for (y = 0; y < dstH; y++) {
+            int sy0 = (y * srcH) / dstH;
+            int sy1 = ((y + 1) * srcH) / dstH;
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            if (sy1 > srcH) sy1 = srcH;
+            for (x = 0; x < dstW; x++) {
+                int sx0 = (x * srcW) / dstW;
+                int sx1 = ((x + 1) * srcW) / dstW;
+                int rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+                int sy, sx;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sx1 > srcW) sx1 = srcW;
+                for (sy = sy0; sy < sy1; sy++) {
+                    const unsigned char *row = rgb + ((size_t)sy * (size_t)srcW * 3);
+                    for (sx = sx0; sx < sx1; sx++) {
+                        rSum += row[sx * 3 + 0];
+                        gSum += row[sx * 3 + 1];
+                        bSum += row[sx * 3 + 2];
+                        cnt++;
+                    }
+                }
+                if (cnt < 1) cnt = 1;
+                *dst++ = (unsigned char)(rSum / cnt);
+                *dst++ = (unsigned char)(gSum / cnt);
+                *dst++ = (unsigned char)(bSum / cnt);
+            }
+        }
+    }
+
+    stbi_image_free(rgb);
+    return 0;
+}
+
+static void texReadDataDownscaled(GSTEXTURE *texture, png_structp pngPtr, png_infop infoPtr, int srcW, int srcH, int hasAlpha)
+{
+    int rowBytes = png_get_rowbytes(pngPtr, infoPtr);
+    size_t size = gsKit_texture_size_ee(texture->Width, texture->Height, texture->PSM);
+    png_bytep *rowPointers;
+    png_bytep allRows;
+    int dstW = texture->Width;
+    int dstH = texture->Height;
+    int y, x;
+
+    texture->Mem = memalign(128, size);
+    if (!texture->Mem)
+        return;
+
+    rowPointers = calloc(srcH, sizeof(png_bytep));
+    allRows = malloc((size_t)rowBytes * (size_t)srcH);
+    if (!rowPointers || !allRows) {
+        if (allRows) free(allRows);
+        if (rowPointers) free(rowPointers);
+        free(texture->Mem);
+        texture->Mem = NULL;
+        return;
+    }
+
+    for (y = 0; y < srcH; y++)
+        rowPointers[y] = &allRows[(size_t)y * (size_t)rowBytes];
+
+    png_read_image(pngPtr, rowPointers);
+
+    if (hasAlpha) {
+        unsigned char *dst = (unsigned char *)texture->Mem;
+        for (y = 0; y < dstH; y++) {
+            int sy0 = (y * srcH) / dstH;
+            int sy1 = ((y + 1) * srcH) / dstH;
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            if (sy1 > srcH) sy1 = srcH;
+            for (x = 0; x < dstW; x++) {
+                int sx0 = (x * srcW) / dstW;
+                int sx1 = ((x + 1) * srcW) / dstW;
+                int rSum = 0, gSum = 0, bSum = 0, aSum = 0, cnt = 0;
+                int sy, sx;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sx1 > srcW) sx1 = srcW;
+                for (sy = sy0; sy < sy1; sy++) {
+                    const unsigned char *row = rowPointers[sy];
+                    for (sx = sx0; sx < sx1; sx++) {
+                        int a = row[sx * 4 + 3];
+                        rSum += (row[sx * 4 + 0] * a) / 255;
+                        gSum += (row[sx * 4 + 1] * a) / 255;
+                        bSum += (row[sx * 4 + 2] * a) / 255;
+                        aSum += a;
+                        cnt++;
+                    }
+                }
+                if (cnt < 1) cnt = 1;
+                int aAvg = aSum / cnt;
+                *dst++ = (unsigned char)(rSum / cnt);
+                *dst++ = (unsigned char)(gSum / cnt);
+                *dst++ = (unsigned char)(bSum / cnt);
+                *dst++ = (unsigned char)((aAvg == 255) ? 128 : (aAvg >> 1));
+            }
+        }
+    } else {
+        unsigned char *dst = (unsigned char *)texture->Mem;
+        for (y = 0; y < dstH; y++) {
+            int sy0 = (y * srcH) / dstH;
+            int sy1 = ((y + 1) * srcH) / dstH;
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            if (sy1 > srcH) sy1 = srcH;
+            for (x = 0; x < dstW; x++) {
+                int sx0 = (x * srcW) / dstW;
+                int sx1 = ((x + 1) * srcW) / dstW;
+                int rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+                int sy, sx;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sx1 > srcW) sx1 = srcW;
+                for (sy = sy0; sy < sy1; sy++) {
+                    const unsigned char *row = rowPointers[sy];
+                    for (sx = sx0; sx < sx1; sx++) {
+                        rSum += row[sx * 4 + 0];
+                        gSum += row[sx * 4 + 1];
+                        bSum += row[sx * 4 + 2];
+                        cnt++;
+                    }
+                }
+                if (cnt < 1) cnt = 1;
+                *dst++ = (unsigned char)(rSum / cnt);
+                *dst++ = (unsigned char)(gSum / cnt);
+                *dst++ = (unsigned char)(bSum / cnt);
+            }
+        }
+    }
+
+    free(allRows);
+    free(rowPointers);
+    png_read_end(pngPtr, NULL);
+}
+
 static int texLoadAll(GSTEXTURE *texture, const char *filePath, int texId, void **textureData)
 {
     texPrepare(texture);
@@ -399,14 +603,19 @@ static int texLoadAll(GSTEXTURE *texture, const char *filePath, int texId, void 
     png_rw_ptr readFunction = NULL;
     void *PngFileBufferPtr;
     void *pFileBuffer = NULL;
+    int fileSize = 0;
 
     if (filePath) {
         int fd = debugOpenProbe(filePath);
         if (fd < 0)
             return ERR_BAD_FILE;
 
-        int fileSize = lseek(fd, 0, SEEK_END);
+        fileSize = lseek(fd, 0, SEEK_END);
         lseek(fd, 0, SEEK_SET);
+        if (fileSize <= 8 || fileSize > 4 * 1024 * 1024) {
+            close(fd);
+            return ERR_BAD_FILE;
+        }
 
         pFileBuffer = malloc(fileSize);
         if (pFileBuffer == NULL) {
@@ -422,6 +631,16 @@ static int texLoadAll(GSTEXTURE *texture, const char *filePath, int texId, void 
         }
 
         close(fd);
+
+        // Auto-detect JPEG images (FF D8) and decode with stb_image
+        {
+            const unsigned char *sig = (const unsigned char *)pFileBuffer;
+            if (sig[0] == 0xFF && sig[1] == 0xD8) {
+                int jStatus = texLoadJpegMem(texture, sig, fileSize);
+                free(pFileBuffer);
+                return jStatus;
+            }
+        }
 
         PngFileBufferPtr = pFileBuffer;
         readData = &PngFileBufferPtr;
@@ -461,20 +680,52 @@ static int texLoadAll(GSTEXTURE *texture, const char *filePath, int texId, void 
     png_uint_32 pngWidth, pngHeight;
     int bitDepth, colorType, interlaceType;
     png_get_IHDR(pngPtr, infoPtr, &pngWidth, &pngHeight, &bitDepth, &colorType, &interlaceType, NULL, NULL);
-    texture->Width = pngWidth;
-    texture->Height = pngHeight;
+
+    // Reject absurd dimensions before allocating rows
+    if (pngWidth == 0 || pngHeight == 0 || pngWidth > 2048 || pngHeight > 2048)
+        return texEnd(pngPtr, infoPtr, pFileBuffer, ERR_BAD_DIMENSION);
+
+    int dstW = (int)pngWidth;
+    int dstH = (int)pngHeight;
+    int needDownscale = (filePath != NULL) && texComputeDownscaledDims((int)pngWidth, (int)pngHeight, 320, 448, &dstW, &dstH);
 
     if (bitDepth == 16)
         png_set_strip_16(pngPtr);
 
-    if (colorType == PNG_COLOR_TYPE_GRAY || bitDepth < 4) {
+    if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA) {
+        if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8)
+            png_set_expand_gray_1_2_4_to_8(pngPtr);
+        png_set_gray_to_rgb(pngPtr);
+        if (png_get_valid(pngPtr, infoPtr, PNG_INFO_tRNS))
+            png_set_tRNS_to_alpha(pngPtr);
+    } else if (colorType == PNG_COLOR_TYPE_PALETTE && (needDownscale || bitDepth < 4)) {
+        png_set_palette_to_rgb(pngPtr);
+        if (png_get_valid(pngPtr, infoPtr, PNG_INFO_tRNS))
+            png_set_tRNS_to_alpha(pngPtr);
+    } else if (bitDepth < 4) {
         png_set_expand(pngPtr);
         if (png_get_valid(pngPtr, infoPtr, PNG_INFO_tRNS))
             png_set_tRNS_to_alpha(pngPtr);
+    } else if ((colorType == PNG_COLOR_TYPE_RGB) && png_get_valid(pngPtr, infoPtr, PNG_INFO_tRNS)) {
+        png_set_tRNS_to_alpha(pngPtr);
     }
 
     png_set_filler(pngPtr, 0xff, PNG_FILLER_AFTER);
     png_read_update_info(pngPtr, infoPtr);
+
+    texture->Width = needDownscale ? dstW : (int)pngWidth;
+    texture->Height = needDownscale ? dstH : (int)pngHeight;
+
+    if (needDownscale) {
+        int hasAlpha = (png_get_color_type(pngPtr, infoPtr) == PNG_COLOR_TYPE_RGB_ALPHA);
+        texture->PSM = hasAlpha ? GS_PSM_CT32 : GS_PSM_CT24;
+        if (texSizeValidate(texture->Width, texture->Height, texture->PSM) < 0) {
+            texFree(texture);
+            return texEnd(pngPtr, infoPtr, pFileBuffer, ERR_BAD_DIMENSION);
+        }
+        texReadDataDownscaled(texture, pngPtr, infoPtr, (int)pngWidth, (int)pngHeight, hasAlpha);
+        return texEnd(pngPtr, infoPtr, pFileBuffer, texture->Mem ? 0 : ERR_BAD_FILE);
+    }
 
     void (*texPngReadPixels)(GSTEXTURE * texture, png_bytep * rowPointers, size_t size);
     switch (png_get_color_type(pngPtr, infoPtr)) {
@@ -523,7 +774,7 @@ static int texLoadAll(GSTEXTURE *texture, const char *filePath, int texId, void 
 
     texReadData(texture, pngPtr, infoPtr, texPngReadPixels);
 
-    return texEnd(pngPtr, infoPtr, pFileBuffer, 0);
+    return texEnd(pngPtr, infoPtr, pFileBuffer, texture->Mem ? 0 : ERR_BAD_FILE);
 }
 
 static int texLoad(GSTEXTURE *texture, const char *filePath)
@@ -541,31 +792,47 @@ int texLoadMem(GSTEXTURE *texture, void **textureData)
     return texLoadAll(texture, NULL, -1, textureData);
 }
 
-int texDiscoverLoad(GSTEXTURE *texture, const char *path, int texId)
+static void texNormalizePathForDevice(char *filePath, size_t maxLen)
 {
-    char filePath[256];
-
-    LOG("texDiscoverLoad(%s)\n", path);
-
-    if (texId != -1)
-        snprintf(filePath, sizeof(filePath), "%s%s.%s", path, internalDefault[texId].name, "png");
-    else
-        snprintf(filePath, sizeof(filePath), "%s.%s", path, "png");
-
-    if (strncasecmp(filePath, "host", 4) == 0) {
-        int slashIdx;
-        for (slashIdx = 0; filePath[slashIdx]; slashIdx++) {
-            if (filePath[slashIdx] == '/') {
-                filePath[slashIdx] = '\\';
+    int i;
+    if (strncasecmp(filePath, "host", 4) == 0 || strncasecmp(filePath, "smb", 3) == 0) {
+        for (i = 0; filePath[i]; i++) {
+            if (filePath[i] == '/')
+                filePath[i] = '\\';
+        }
+        // smbman rejects "smb0:\ART\..." — strip leading '\' immediately after "smbN:"
+        if (strncasecmp(filePath, "smb", 3) == 0) {
+            char *colon = strchr(filePath, ':');
+            if (colon != NULL && colon[1] == '\\') {
+                memmove(colon + 1, colon + 2, strlen(colon + 2) + 1);
             }
         }
     }
+    (void)maxLen;
+}
 
-    int fd = debugOpenProbe(filePath);
-    if (fd >= 0) {
-        // File found, load it
-        close(fd);
-        return (texLoad(texture, filePath) >= 0) ? 0 : ERR_BAD_FILE;
+int texDiscoverLoad(GSTEXTURE *texture, const char *path, int texId)
+{
+    static const char *exts[] = {"png", "jpg", "PNG", "JPG", "jpeg", "JPEG"};
+    char filePath[256];
+    int e;
+
+    LOG("texDiscoverLoad(%s)\n", path);
+
+    for (e = 0; e < (int)(sizeof(exts) / sizeof(exts[0])); e++) {
+        if (texId != -1)
+            snprintf(filePath, sizeof(filePath), "%s%s.%s", path, internalDefault[texId].name, exts[e]);
+        else
+            snprintf(filePath, sizeof(filePath), "%s.%s", path, exts[e]);
+
+        texNormalizePathForDevice(filePath, sizeof(filePath));
+
+        int fd = debugOpenProbe(filePath);
+        if (fd >= 0) {
+            close(fd);
+            if (texLoad(texture, filePath) >= 0)
+                return 0;
+        }
     }
 
     return ERR_BAD_FILE;
