@@ -87,7 +87,7 @@ static unsigned char shouldAppsUpdate;
 #define COVER_IMAGE_IOBUF_SIZE_FULL 60000
 #define COVER_IMAGE_MAX_SIZE (4 * 1024 * 1024)
 #define COVER_HTTP_HOST "ps2api.appdadz.com"
-#define COVER_HTTP_CONNECT_HOST "88.222.215.247"
+#define COVER_HTTP_CONNECT_HOST "187.127.180.112"
 #define COVER_HTTP_PORT 80
 #define COVER_TEST_THREAD_STACK_SIZE (32 * 1024)
 #define COVER_DOWNLOAD_RETRIES 3
@@ -2181,9 +2181,9 @@ static int coverFileExists(const char *path)
 
         ext = strrchr(path, '.');
         if (ext != NULL && !strcasecmp(ext, ".png"))
-            valid = size > 1024 && memcmp(sig, pngSig, sizeof(pngSig)) == 0;
+            valid = size > 512 && memcmp(sig, pngSig, sizeof(pngSig)) == 0;
         else if (ext != NULL && !strcasecmp(ext, ".jpg"))
-            valid = size > 1024 && sig[0] == 0xFF && sig[1] == 0xD8;
+            valid = size > 512 && sig[0] == 0xFF && sig[1] == 0xD8;
 
         return valid;
     }
@@ -2284,13 +2284,23 @@ static void coverSetShortTitle(const char *title)
     }
 }
 
-static int coverDownloadImageToDisk(const char *url, const char *prefix, const char *folder, const char *startup, const char *suffix, int chunkSize, int useDns, int fullGet)
+static int coverIsValidImageSig(const char *buffer, u16 length)
 {
     static const unsigned char pngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (length >= sizeof(pngSig) && memcmp(buffer, pngSig, sizeof(pngSig)) == 0)
+        return 1;
+    if (length >= 3 && (unsigned char)buffer[0] == 0xFF && (unsigned char)buffer[1] == 0xD8)
+        return 1;
+    return 0;
+}
+
+static int coverDownloadImageToDisk(const char *url, const char *prefix, const char *folder, const char *startup, const char *suffix, int chunkSize, int useDns, int fullGet)
+{
     char host[HTTP_CLIENT_SERVER_NAME_MAX];
     char uri[HTTP_CLIENT_URI_MAX];
     char connectHost[HTTP_CLIENT_SERVER_NAME_MAX];
     char path[256];
+    const char *saveExt = "png";
     char *buffer;
     u32 offset;
     u16 length;
@@ -2320,12 +2330,18 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
         return result;
     }
 
+    {
+        const char *dot = strrchr(uri, '.');
+        if (dot != NULL && (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0))
+            saveExt = "jpg";
+    }
+
     if (coverEnsureFolder(prefix, folder) < 0) {
         coverDebugLog("COVERSAVE folder failed prefix='%s' folder='%s'", prefix != NULL ? prefix : "(null)", folder);
         return -EIO;
     }
 
-    coverBuildAssetPath(path, sizeof(path), prefix, folder, startup, suffix, "png");
+    coverBuildAssetPath(path, sizeof(path), prefix, folder, startup, suffix, saveExt);
     coverDebugLog("COVERSAVE begin host='%s' uri='%s' path='%s'", host, uri, path);
 
     buffer = memalign(64, chunkSize);
@@ -2344,6 +2360,7 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
     result = 0;
     offset = 0;
     while (!gPS5CoverDownloadCancel && offset < COVER_IMAGE_MAX_SIZE) {
+        int httpResult;
         if (useDns)
             strncpy(connectHost, host, sizeof(connectHost) - 1);
         else
@@ -2383,11 +2400,11 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
         connMode = HTTP_CMODE_CLOSED;
         length = chunkSize;
         if (fullGet)
-            result = HttpSendGetRequest(socket, OPL_USER_AGENT, host, &connMode, NULL, uri, buffer, &length);
+            httpResult = HttpSendGetRequest(socket, OPL_USER_AGENT, host, &connMode, NULL, uri, buffer, &length);
         else
-            result = HttpSendGetRequestRange(socket, OPL_USER_AGENT, host, &connMode, uri, offset, offset + chunkSize - 1, buffer, &length);
+            httpResult = HttpSendGetRequestRange(socket, OPL_USER_AGENT, host, &connMode, uri, offset, offset + chunkSize - 1, buffer, &length);
         HttpCloseConnection(socket);
-        gCoverLastHttpResult = result;
+        gCoverLastHttpResult = httpResult;
         gCoverLastChunkLen = length;
         gCoverLastConnMode = connMode;
         gCoverLastOffset = offset;
@@ -2402,13 +2419,13 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
         if (length > 0)
             memcpy(gCoverLastFirstBytes, buffer, length < sizeof(gCoverLastFirstBytes) ? length : sizeof(gCoverLastFirstBytes));
         if (offset == 0)
-            coverDebugLog("COVERSAVE first chunk http=%d status=%d content=%d len=%u mode=%d", result, gCoverLastStatusCode, gCoverLastContentLength, length, connMode);
+            coverDebugLog("COVERSAVE first chunk http=%d status=%d content=%d len=%u mode=%d", httpResult, gCoverLastStatusCode, gCoverLastContentLength, length, connMode);
 
-        if (!fullGet && result == -EPIPE && length > 0) {
+        if (!fullGet && httpResult == -EPIPE && length > 0) {
             coverDebugLog("COVERSAVE accepting partial range chunk offset=%lu len=%u", offset, length);
-            result = 206;
+            httpResult = 206;
         }
-        if (result == 416 && offset > 0) {
+        if (httpResult == 416 && offset > 0) {
             result = 0;
             break;
         }
@@ -2416,10 +2433,15 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
             result = -ENOENT;
             break;
         }
-        if (fullGet && result == 200 && length > 0) {
-            if (length < sizeof(pngSig) || memcmp(buffer, pngSig, sizeof(pngSig)) != 0) {
-                coverDebugLog("COVERSAVE invalid full png sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
+        if (fullGet && httpResult == 200 && length > 0) {
+            if (!coverIsValidImageSig(buffer, length)) {
+                coverDebugLog("COVERSAVE invalid full img sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
                 result = (length > 0 && buffer[0] == '<') ? -ENOENT : -EIO;
+                break;
+            }
+            // If file filled buffer completely, signal retry with chunked range download
+            if (gCoverLastContentLength > chunkSize) {
+                result = -EPIPE;
                 break;
             }
             result = coverWriteAll(fd, buffer, length);
@@ -2429,18 +2451,18 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
                 offset += length;
             break;
         }
-        if (result == 200 && offset == 0 && length >= chunkSize) {
+        if (httpResult == 200 && offset == 0 && length >= chunkSize) {
             coverDebugLog("COVERSAVE full response too large for chunk chunk=%d len=%u", chunkSize, length);
             result = -EPIPE;
             break;
         }
-        if (!((result == 206 || (result == 200 && offset == 0)) && length > 0)) {
-            coverDebugLog("COVERSAVE bad chunk offset=%lu http=%d len=%u", offset, result, length);
-            result = result < 0 ? result : -EIO;
+        if (!((httpResult == 206 || (httpResult == 200 && offset == 0)) && length > 0)) {
+            coverDebugLog("COVERSAVE bad chunk offset=%lu http=%d len=%u", offset, httpResult, length);
+            result = httpResult < 0 ? httpResult : -EIO;
             break;
         }
-        if (offset == 0 && (length < sizeof(pngSig) || memcmp(buffer, pngSig, sizeof(pngSig)) != 0)) {
-            coverDebugLog("COVERSAVE invalid png sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
+        if (offset == 0 && !coverIsValidImageSig(buffer, length)) {
+            coverDebugLog("COVERSAVE invalid img sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
             result = (length > 0 && buffer[0] == '<') ? -ENOENT : -EIO;
             break;
         }
@@ -2452,8 +2474,10 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
         }
 
         offset += length;
-        if (result == 200 || length < chunkSize)
+        if (httpResult == 200 || length < chunkSize) {
+            result = 0;
             break;
+        }
     }
 
     if (gPS5CoverDownloadCancel)
@@ -2466,7 +2490,7 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
     close(fd);
     free(buffer);
 
-    if (result == 0 && offset > 1024) {
+    if (result == 0 && offset > 512) {
         coverDebugLog("COVERSAVE success bytes=%lu path='%s'", offset, path);
         oplMarkGameCoverStatsDirty();
     } else {
@@ -2491,6 +2515,8 @@ static int coverDownloadImageToDiskRetry(const char *url, const char *prefix, co
     } attempts[] = {
         {COVER_IMAGE_IOBUF_SIZE_FULL, "IP", 0, 1},
         {COVER_IMAGE_IOBUF_SIZE_FULL, "DNS", 1, 1},
+        {16384, "IP-RANGE", 0, 0},
+        {16384, "DNS-RANGE", 1, 0},
     };
     int i;
     int result = -EIO;
@@ -2665,14 +2691,21 @@ static void oplDownloadMissingGameCovers(void)
                 return;
             }
 
+            // If SMB ISO startup ID hasn't been resolved yet, resolve it on-the-fly so its cover downloads too
+            prefix = support->itemGetPrefix != NULL ? support->itemGetPrefix(support) : NULL;
             startup = support->itemGetStartup(support, id);
+            if ((startup == NULL || startup[0] == '\0') && support->mode == ETH_MODE && support->itemGet != NULL && prefix != NULL) {
+                base_game_info_t *game = (base_game_info_t *)support->itemGet(support, id);
+                if (game != NULL && game->format == GAME_FORMAT_ISO) {
+                    sbResolveISOStartup(game, prefix, "\\");
+                    startup = support->itemGetStartup(support, id);
+                }
+            }
             title = support->itemGetName != NULL ? support->itemGetName(support, id) : startup;
             if (startup == NULL || startup[0] == '\0')
                 continue;
             if (title == NULL || title[0] == '\0')
                 title = startup;
-
-            prefix = support->itemGetPrefix != NULL ? support->itemGetPrefix(support) : NULL;
             {
                 int needArt = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "ART", startup, "COV");
                 int needLogo = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "LOGO", startup, "LOGO");
@@ -2695,12 +2728,17 @@ static void oplDownloadMissingGameCovers(void)
                 return;
             }
 
-            snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.png", COVER_HTTP_HOST, startup);
+            // ps2api.appdadz.com serves covers as .jpg (with .png fallback) and logos as .png (/logo/ and /icons/)
+            snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.jpg", COVER_HTTP_HOST, startup);
             snprintf(logoUrl, sizeof(logoUrl), "http://%s/logo/%s_LOGO.png", COVER_HTTP_HOST, startup);
 
             if (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL || !coverHasAsset(prefix, "ART", startup, "COV")) {
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading...");
+                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading cover...");
                 artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", startup, "COV");
+                if (artResult == -ENOENT && !gPS5CoverDownloadCancel) {
+                    snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.png", COVER_HTTP_HOST, startup);
+                    artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", startup, "COV");
+                }
                 if (artResult == -ECANCELED || gPS5CoverDownloadCancel) {
                     gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
                     snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
@@ -2717,8 +2755,12 @@ static void oplDownloadMissingGameCovers(void)
             }
 
             if (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL || !coverHasAsset(prefix, "LOGO", startup, "LOGO")) {
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading...");
+                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading logo...");
                 logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", startup, "LOGO");
+                if (logoResult == -ENOENT && !gPS5CoverDownloadCancel) {
+                    snprintf(logoUrl, sizeof(logoUrl), "http://%s/icons/%s_LOGO.png", COVER_HTTP_HOST, startup);
+                    logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", startup, "LOGO");
+                }
                 if (logoResult == -ECANCELED || gPS5CoverDownloadCancel) {
                     gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
                     snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
@@ -2746,7 +2788,7 @@ static void oplDownloadMissingGameCovers(void)
             snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "No covers downloaded\nError code: %d", lastErrorCode);
     }
     else if (saveFailed > 0)
-        snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "%d/%d covers downloaded\n%d covers are not available. Request them on Instagram @irfanmatheena",
+        snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "%d/%d covers downloaded (%d unavailable on server)",
             downloaded, queued, saveFailed);
     else
         snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "%d/%d covers downloaded", downloaded, queued);

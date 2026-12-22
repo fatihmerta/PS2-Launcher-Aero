@@ -1983,14 +1983,53 @@ static void rmDrawRoundedBoxCoverWide(GSTEXTURE *texture, int x, int y, int w, i
         gsKit_set_test(gsGlobal, GS_ATEST_OFF);
     }
 
-    // Draw FULL uncropped DVD cover art (0..Width, 0..Height)
-    gsKit_TexManager_bind(gsGlobal, texture);
-    gsKit_prim_sprite_texture(gsGlobal, texture,
-                              X0 + fRenderXOff, Y0 + fRenderYOff,
-                              0.0f, 0.0f,
-                              X3 + fRenderXOff, Y3 + fRenderYOff,
-                              (float)texture->Width, (float)texture->Height, order, gDefaultCol);
-    order++;
+    // If cover is portrait (e.g. 140x200 OPL Manager DVD box), draw full edge-to-edge portrait box!
+    // If cover is square/landscape (e.g. 125x125 from ps2api), frame it 1:1 un-stretched inside a
+    // classic PlayStation 2 DVD crystal case header + glossy footer band!
+    if (texture->Height * 100 >= texture->Width * 115) {
+        gsKit_TexManager_bind(gsGlobal, texture);
+        gsKit_prim_sprite_texture(gsGlobal, texture,
+                                  X0 + fRenderXOff, Y0 + fRenderYOff,
+                                  0.0f, 0.0f,
+                                  X3 + fRenderXOff, Y3 + fRenderYOff,
+                                  (float)texture->Width, (float)texture->Height, order, gDefaultCol);
+        order++;
+    } else {
+        int headerH = isHero ? 20 : 14;
+        int artH = (w * texture->Height) / texture->Width;
+        int artY;
+        int AY0, AY3;
+
+        if (artH > h - headerH)
+            artH = h - headerH;
+        artY = y + headerH + (h - headerH - artH) / 2;
+
+        // Translucent 2000s PlayStation 2 blue-crystal case backdrop + classic top banner
+        rmDrawRect(rmWideScale(x), y, rmWideScale(w), h, GS_SETREG_RGBA(0x0A, 0x38, 0x72, 0x7A));
+        rmDrawRect(rmWideScale(x), y, rmWideScale(w), headerH, GS_SETREG_RGBA(0x04, 0x1E, 0x48, 0x80));
+        rmDrawRect(rmWideScale(x), y + headerH - 2, rmWideScale(w), 2, GS_SETREG_RGBA(0x38, 0xB8, 0xFF, 0x78));
+        fntRenderString(gPS5SmallFont, rmWideScale(x + w / 2), y + headerH / 2,
+                        ALIGN_CENTER | ALIGN_VCENTER, 0, 0, isHero ? "PlayStation 2" : "PS2",
+                        AERO_FONT_RGBA(0xE8, 0xF8, 0xFF, 0x80));
+
+        if ((texture->PSM == GS_PSM_CT32) || (texture->Clut && texture->ClutPSM == GS_PSM_CT32)) {
+            gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
+            gsKit_set_test(gsGlobal, GS_ATEST_ON);
+        } else {
+            gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
+            gsKit_set_test(gsGlobal, GS_ATEST_OFF);
+        }
+
+        AY0 = rmScaleY(artY);
+        AY3 = rmScaleY(artY + artH);
+        gsKit_TexManager_bind(gsGlobal, texture);
+        gsKit_prim_sprite_texture(gsGlobal, texture,
+                                  X0 + fRenderXOff, AY0 + fRenderYOff,
+                                  0.0f, 0.0f,
+                                  X3 + fRenderXOff, AY3 + fRenderYOff,
+                                  (float)texture->Width, (float)texture->Height, order, gDefaultCol);
+        order++;
+    }
 
     // Subtle 2000s crystal DVD case spine hinge gleam on the left edge
     rmDrawRect(rmWideScale(x + 2), y + 3, rmWideScale(3), h - 6,
