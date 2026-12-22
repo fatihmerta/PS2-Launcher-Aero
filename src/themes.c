@@ -8,6 +8,7 @@
 #include "include/fntsys.h"
 #include "include/lang.h"
 #include "include/pad.h"
+#include "include/menusys.h"
 #include "include/ps5covers.h"
 #include "include/sound.h"
 #include "include/bdmsupport.h"
@@ -3304,56 +3305,66 @@ static void drawAeroTopNavBar(int activeTab, const char *deviceLabel)
                           0x3A);
 
     // L1 shoulder capsule
-    thmDrawAeroGlassPanel(barX + 10, navCY - 12, 34, 24, 9,
+    thmDrawAeroGlassPanel(barX + 8, navCY - 12, 28, 24, 9,
                           GS_SETREG_RGBA(0xC6, 0xEE, 0xFF, 0x6E),
                           GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7A),
                           0x36);
-    fntRenderString(gPS5SmallFont, barX + 27, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "L1", shoulderTxt);
+    fntRenderString(gPS5SmallFont, barX + 22, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "L1", shoulderTxt);
 
-    // Games tab pill
-    thmDrawAeroPill(barX + 52, navCY - 16, 96, 32, activeTab == 0);
-    fntRenderString(activeTab == 0 ? gPS5SemiBoldFont : gPS5RegFont, barX + 100, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Games",
+    // Games tab pill (0)
+    thmDrawAeroPill(barX + 42, navCY - 16, 78, 32, activeTab == 0);
+    fntRenderString(activeTab == 0 ? gPS5SemiBoldFont : gPS5RegFont, barX + 81, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Games",
                     activeTab == 0 ? activeTxt : idleTxt);
 
-    // Apps tab pill
-    thmDrawAeroPill(barX + 154, navCY - 16, 80, 32, activeTab == 2);
-    fntRenderString(activeTab == 2 ? gPS5SemiBoldFont : gPS5RegFont, barX + 194, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Apps",
+    // Apps tab pill (2)
+    thmDrawAeroPill(barX + 125, navCY - 16, 64, 32, activeTab == 2);
+    fntRenderString(activeTab == 2 ? gPS5SemiBoldFont : gPS5RegFont, barX + 157, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Apps",
                     activeTab == 2 ? activeTxt : idleTxt);
 
-    // Settings tab pill
-    thmDrawAeroPill(barX + 240, navCY - 16, 110, 32, activeTab == 1);
-    fntRenderString(activeTab == 1 ? gPS5SemiBoldFont : gPS5RegFont, barX + 295, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Settings",
+    // Files tab pill (3)
+    thmDrawAeroPill(barX + 194, navCY - 16, 62, 32, activeTab == 3);
+    fntRenderString(activeTab == 3 ? gPS5SemiBoldFont : gPS5RegFont, barX + 225, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Files",
+                    activeTab == 3 ? activeTxt : idleTxt);
+
+    // Settings tab pill (1)
+    thmDrawAeroPill(barX + 261, navCY - 16, 88, 32, activeTab == 1);
+    fntRenderString(activeTab == 1 ? gPS5SemiBoldFont : gPS5RegFont, barX + 305, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Settings",
                     activeTab == 1 ? activeTxt : idleTxt);
 
     // R1 shoulder capsule
-    thmDrawAeroGlassPanel(barX + 358, navCY - 12, 34, 24, 9,
+    thmDrawAeroGlassPanel(barX + 355, navCY - 12, 28, 24, 9,
                           GS_SETREG_RGBA(0xC6, 0xEE, 0xFF, 0x6E),
                           GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7A),
                           0x36);
-    fntRenderString(gPS5SmallFont, barX + 375, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "R1", shoulderTxt);
+    fntRenderString(gPS5SmallFont, barX + 369, navCY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "R1", shoulderTxt);
 
-    // Device / Wireless Controller / PS2 status pill on the right side
+    // Device / Connected Controller Count / PS2 Loader status pill on the right side
     {
         extern int gPS5XboxControllerConnected;
-        char badgeText[40];
+        int padCnt = padGetControllerCount();
+        char badgeText[48];
         u64 badgeFill = GS_SETREG_RGBA(0x16, 0xBA, 0xB0, 0x74);
-        if (gPS5XboxControllerConnected && activeTab != 0) {
-            snprintf(badgeText, sizeof(badgeText), "XInput ON");
+        if (gPS5XboxControllerConnected)
             badgeFill = GS_SETREG_RGBA(0x18, 0xC6, 0x86, 0x78);
-        } else if (activeTab == 0 && deviceLabel != NULL && deviceLabel[0] != '\0') {
-            if (gPS5XboxControllerConnected)
-                snprintf(badgeText, sizeof(badgeText), "%s + Pad", deviceLabel);
+
+        if (activeTab == 0 && deviceLabel != NULL && deviceLabel[0] != '\0') {
+            if (padCnt > 0)
+                snprintf(badgeText, sizeof(badgeText), "%s | %dP", deviceLabel, padCnt);
             else
                 snprintf(badgeText, sizeof(badgeText), "%s", deviceLabel);
+        } else if (gPS5XboxControllerConnected) {
+            snprintf(badgeText, sizeof(badgeText), "XInput | %dP", padCnt > 0 ? padCnt : 1);
+        } else if (padCnt > 0) {
+            snprintf(badgeText, sizeof(badgeText), "PS2 | %dP", padCnt);
         } else {
             snprintf(badgeText, sizeof(badgeText), "PS2 AERO");
         }
-        fntFitString(gPS5SmallFont, badgeText, 134);
+        fntFitString(gPS5SmallFont, badgeText, 142);
         int textW = rmUnScaleX(fntCalcDimensions(gPS5SmallFont, badgeText));
-        int badgeW = textW + 24;
-        if (badgeW < 68) badgeW = 68;
-        if (badgeW > 158) badgeW = 158;
-        int badgeX = (barX + barW - 10) - badgeW;
+        int badgeW = textW + 26;
+        if (badgeW < 72) badgeW = 72;
+        if (badgeW > 170) badgeW = 170;
+        int badgeX = (barX + barW - 8) - badgeW;
         thmDrawAeroGlassPanel(badgeX, navCY - 13, badgeW, 26, 11,
                               badgeFill,
                               GS_SETREG_RGBA(0xEA, 0xFF, 0xFA, 0x7A),
@@ -4154,7 +4165,7 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             int nextX = thmDrawAeroIconAndText(playIcon, "Play", gPS5SemiBoldFont, 54, helperY, actionColor, actionAlpha);
             nextX = thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SemiBoldFont, nextX + 24, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
             thmDrawAeroIconAndText(TRIANGLE_ICON, "Options", gPS5SemiBoldFont, nextX + 24, helperY, actionColor, actionAlpha);
-            thmDrawAeroRightIconAndText(START_ICON, "Menu", gPS5SemiBoldFont, screenWidth - 54, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            thmDrawAeroRightIconAndText(START_ICON, "Advanced", gPS5SemiBoldFont, screenWidth - 54, helperY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
         }
 
         // 5. Right Vertical Frutiger Aero Glass Alphabet Capsule (safely inside 4:3 CRT margin!)
@@ -4353,6 +4364,268 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
 
         if (gPS5AppsLoading)
             drawPS5DeviceLoadingOverlay();
+    } else if (gPS5ActiveTab == 3) {
+        int pathBarY = 74;
+        int listTop = 108;
+        int listBottom = 402;
+        int footerY = screenHeight - 47;
+        int rowX = 62;
+        int rowY = 130;
+        int rowStep = 34;
+        int scrollOffset = 0;
+        int i;
+
+        gPS5BgColorR = 0;
+        gPS5BgColorG = 0;
+        gPS5BgColorB = 0;
+        thmDrawAeroBackground();
+        drawAeroTopNavBar(3, NULL);
+
+        // Path Breadcrumb & Clipboard Frosted Ribbon
+        thmDrawAeroGlassPanel(34, pathBarY, screenWidth - 68, 28, 10,
+                              GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x72),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7E), 0x30);
+        {
+            char pathLabel[PS5_FILES_PATH_MAX + 16];
+            int maxPathW = (gPS5FilesClipMode != 0) ? (screenWidth - 260) : (screenWidth - 104);
+            if (gPS5FilesCurrentPath[0] == '\0')
+                snprintf(pathLabel, sizeof(pathLabel), "Devices (Root)");
+            else
+                snprintf(pathLabel, sizeof(pathLabel), "%s", gPS5FilesCurrentPath);
+            fntFitString(gPS5SmallFont, pathLabel, maxPathW);
+            fntRenderString(gPS5SmallFont, 50, pathBarY + 14, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, pathLabel,
+                            AERO_FONT_RGBA(0x06, 0x42, 0x76, 0x80));
+
+            if (gPS5FilesClipMode != 0 && gPS5FilesClipName[0] != '\0') {
+                char clipBadge[64];
+                int cw;
+                snprintf(clipBadge, sizeof(clipBadge), "%s: %s", gPS5FilesClipMode == 2 ? "Cut" : "Copy", gPS5FilesClipName);
+                fntFitString(gPS5SmallFont, clipBadge, 146);
+                cw = rmUnScaleX(fntCalcDimensions(gPS5SmallFont, clipBadge)) + 18;
+                if (cw > 164) cw = 164;
+                thmDrawAeroGlassPanel(screenWidth - 42 - cw, pathBarY + 3, cw, 22, 8,
+                                      GS_SETREG_RGBA(0x18, 0xBC, 0x9C, 0x78),
+                                      GS_SETREG_RGBA(0xE8, 0xFF, 0xF8, 0x80), 0x3A);
+                fntRenderString(gPS5SmallFont, screenWidth - 42 - cw / 2, pathBarY + 14, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, clipBadge,
+                                AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+            }
+        }
+
+        // Main Frosted Aero File List Container
+        thmDrawAeroGlassPanel(34, listTop, screenWidth - 68, listBottom - listTop, 16,
+                              GS_SETREG_RGBA(0xE8, 0xF9, 0xFF, 0x6A),
+                              GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x30);
+
+        if (rowY + gPS5FilesSelected * rowStep > listBottom - 30)
+            scrollOffset = rowY + gPS5FilesSelected * rowStep - (listBottom - 30);
+        else if (rowY + gPS5FilesSelected * rowStep < listTop + 24)
+            scrollOffset = rowY + gPS5FilesSelected * rowStep - (listTop + 24);
+        rowY -= scrollOffset;
+
+        for (i = 0; i < gPS5FilesItemCount; i++) {
+            int y = rowY + i * rowStep;
+            int focused = (i == gPS5FilesSelected);
+            ps5_file_item_t *it = &gPS5Files[i];
+
+            if (y < listTop + 18 || y > listBottom - 18)
+                continue;
+
+            if (focused) {
+                thmDrawAeroPill(48, y - 14, screenWidth - 96, 28, 1);
+            }
+
+            // Type tag pill / icon indicator on the left
+            {
+                const char *tag = "FILE";
+                u64 tagFill = GS_SETREG_RGBA(0x46, 0x9E, 0xD8, 0x6E);
+                int nameLen = strlen(it->name);
+
+                if (it->isParent) {
+                    tag = "UP";
+                    tagFill = GS_SETREG_RGBA(0x52, 0xB8, 0xE8, 0x74);
+                } else if (it->isDevice) {
+                    tag = "DEV";
+                    tagFill = GS_SETREG_RGBA(0x14, 0xBA, 0x98, 0x78);
+                } else if (it->isDir) {
+                    tag = "DIR";
+                    tagFill = GS_SETREG_RGBA(0xF0, 0xAC, 0x2C, 0x78);
+                } else if (nameLen >= 4 && strcasecmp(it->name + nameLen - 4, ".elf") == 0) {
+                    tag = "ELF";
+                    tagFill = GS_SETREG_RGBA(0x16, 0xA8, 0xE8, 0x7A);
+                } else if (nameLen >= 4 && strcasecmp(it->name + nameLen - 4, ".iso") == 0) {
+                    tag = "ISO";
+                    tagFill = GS_SETREG_RGBA(0x8E, 0x68, 0xE8, 0x78);
+                }
+
+                thmDrawAeroGlassPanel(54, y - 10, 42, 20, 7,
+                                      focused ? GS_SETREG_RGBA(0xF0, 0xFC, 0xFF, 0x7C) : tagFill,
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x36);
+                fntRenderString(gPS5SmallFont, 75, y, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, tag,
+                                focused ? AERO_FONT_RGBA(0x06, 0x4C, 0x8E, 0x80) : AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+            }
+
+            // Entry name
+            {
+                char dispName[PS5_FILES_NAME_MAX];
+                strncpy(dispName, it->name, sizeof(dispName) - 1);
+                dispName[sizeof(dispName) - 1] = '\0';
+                fntFitString(focused ? gPS5SemiBoldFont : gPS5RegFont, dispName, screenWidth - 240);
+                fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, rowX + 44, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, dispName,
+                                focused ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+            }
+
+            // Right-aligned human-readable file size
+            if (!it->isDir && !it->isParent && !it->isDevice) {
+                char sizeStr[32];
+                if (it->size >= 1073741824ULL)
+                    snprintf(sizeStr, sizeof(sizeStr), "%.1f GB", (float)it->size / 1073741824.0f);
+                else if (it->size >= 1048576ULL)
+                    snprintf(sizeStr, sizeof(sizeStr), "%.1f MB", (float)it->size / 1048576.0f);
+                else if (it->size >= 1024ULL)
+                    snprintf(sizeStr, sizeof(sizeStr), "%.1f KB", (float)it->size / 1024.0f);
+                else
+                    snprintf(sizeStr, sizeof(sizeStr), "%u B", (unsigned int)it->size);
+                fntRenderString(gPS5SmallFont, screenWidth - 58, y, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, sizeStr,
+                                focused ? AERO_FONT_RGBA(0xE8, 0xFA, 0xFF, 0x80) : AERO_FONT_RGBA(0x16, 0x5C, 0x90, 0x80));
+            }
+        }
+
+        if (!gPS5FilesBusy && gPS5FilesItemCount <= 0) {
+            fntRenderString(gPS5HeaderFont, 320, 250, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "EMPTY FOLDER",
+                            AERO_FONT_RGBA(0x0A, 0x42, 0x74, 0x72));
+        }
+
+        // Bottom Frosted Aero Footer Dock
+        drawAeroFooterBar();
+        {
+            int nx = thmDrawAeroIconAndText(CROSS_ICON, "Open", gPS5SmallFont, 50, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            nx = thmDrawAeroIconAndText(TRIANGLE_ICON, "Actions", gPS5SmallFont, nx + 18, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            thmDrawAeroIconAndText(SQUARE_ICON, "Refresh", gPS5SmallFont, nx + 18, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            if (gPS5FilesCurrentPath[0] != '\0') {
+                thmDrawAeroRightIconAndText(CIRCLE_ICON, "Up", gPS5SmallFont, screenWidth - 50, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            }
+        }
+
+        // Toast notification
+        if (gPS5FilesToastFrame && guiFrameId >= (int)gPS5FilesToastFrame && guiFrameId - (int)gPS5FilesToastFrame < 120) {
+            int tw = rmUnScaleX(fntCalcDimensions(gPS5SemiBoldFont, gPS5FilesToast)) + 40;
+            if (tw < 180) tw = 180;
+            if (tw > 420) tw = 420;
+            int tx = (screenWidth - tw) / 2;
+            int ty = 352;
+            thmDrawAeroGlassPanel(tx, ty, tw, 40, 14,
+                                  GS_SETREG_RGBA(0x14, 0xB8, 0x96, 0x7A),
+                                  GS_SETREG_RGBA(0xE8, 0xFF, 0xF8, 0x80), 0x46);
+            fntRenderString(gPS5SemiBoldFont, tx + tw / 2, ty + 20, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, gPS5FilesToast,
+                            AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+        } else if (gPS5FilesToastFrame && guiFrameId - (int)gPS5FilesToastFrame >= 120) {
+            gPS5FilesToastFrame = 0;
+        }
+
+        // Triangle File Actions Modal
+        if (gPS5FilesActionMenuOpen) {
+            static const char *fileActions[7] = {
+                "Copy", "Cut / Move", "Paste Here", "New Folder", "Rename", "Delete", "Refresh"
+            };
+            int dlgW = 340;
+            int dlgH = 304;
+            int dlgX = (screenWidth - dlgW) / 2;
+            int dlgY = (screenHeight - dlgH) / 2;
+            int a;
+
+            rmDrawRect(0, 0, screenWidth, screenHeight, GS_SETREG_RGBA(0x06, 0x38, 0x64, 0x4C));
+            thmDrawAeroGlassPanel(dlgX, dlgY, dlgW, dlgH, 16,
+                                  GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x7B),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x3C);
+            fntRenderString(gPS5HeaderFont, dlgX + dlgW / 2, dlgY + 26, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "File Actions",
+                            AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
+
+            for (a = 0; a < 7; a++) {
+                int ay = dlgY + 64 + a * 34;
+                int afoc = (a == gPS5FilesActionSel);
+                if (afoc)
+                    thmDrawAeroPill(dlgX + 22, ay - 14, dlgW - 44, 28, 1);
+                fntRenderString(afoc ? gPS5SemiBoldFont : gPS5RegFont, dlgX + dlgW / 2, ay, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, fileActions[a],
+                                afoc ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+            }
+        }
+
+        // Delete Confirmation Modal
+        if (gPS5FilesConfirmOpen) {
+            int dlgW = 440;
+            int dlgH = 190;
+            int dlgX = (screenWidth - dlgW) / 2;
+            int dlgY = (screenHeight - dlgH) / 2;
+            int btnY = dlgY + dlgH - 34;
+            char confirmMsg[140];
+
+            rmDrawRect(0, 0, screenWidth, screenHeight, GS_SETREG_RGBA(0x06, 0x38, 0x64, 0x52));
+            thmDrawAeroGlassPanel(dlgX, dlgY, dlgW, dlgH, 16,
+                                  GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x7C),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x3C);
+            fntRenderString(gPS5HeaderFont, dlgX + 24, dlgY + 24, ALIGN_LEFT, 0, 0, "Confirm Delete",
+                            AERO_FONT_RGBA(0xA8, 0x1E, 0x3A, 0x80));
+
+            if (gPS5FilesSelected >= 0 && gPS5FilesSelected < gPS5FilesItemCount)
+                snprintf(confirmMsg, sizeof(confirmMsg), "Delete \"%s\"?", gPS5Files[gPS5FilesSelected].name);
+            else
+                snprintf(confirmMsg, sizeof(confirmMsg), "Delete selected item?");
+            fntFitString(gPS5RegFont, confirmMsg, dlgW - 48);
+            fntRenderString(gPS5RegFont, dlgX + 24, dlgY + 76, ALIGN_LEFT, dlgW - 48, 48, confirmMsg,
+                            AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+
+            {
+                int yesX = dlgX + dlgW - 196;
+                int noX = dlgX + dlgW - 104;
+                thmDrawAeroPill(yesX, btnY - 16, 80, 32, gPS5FilesConfirmFocus);
+                fntRenderString(gPS5FilesConfirmFocus ? gPS5SemiBoldFont : gPS5RegFont, yesX + 40, btnY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Delete",
+                                gPS5FilesConfirmFocus ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+                thmDrawAeroPill(noX, btnY - 16, 80, 32, !gPS5FilesConfirmFocus);
+                fntRenderString(!gPS5FilesConfirmFocus ? gPS5SemiBoldFont : gPS5RegFont, noX + 40, btnY, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Cancel",
+                                !gPS5FilesConfirmFocus ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3C, 0x6B, 0x80));
+            }
+        }
+
+        // Busy / Copy / Delete Progress Overlay
+        if (gPS5FilesBusy) {
+            int dlgW = 420;
+            int dlgH = 124;
+            int dlgX = (screenWidth - dlgW) / 2;
+            int dlgY = (screenHeight - dlgH) / 2;
+            char msg[128];
+
+            rmDrawRect(0, 0, screenWidth, screenHeight, GS_SETREG_RGBA(0x06, 0x38, 0x64, 0x42));
+            thmDrawAeroGlassPanel(dlgX, dlgY, dlgW, dlgH, 16,
+                                  GS_SETREG_RGBA(0xEC, 0xFA, 0xFF, 0x7A),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x80), 0x3A);
+            strncpy(msg, gPS5FilesOpMessage[0] ? gPS5FilesOpMessage : "Working...", sizeof(msg) - 1);
+            msg[sizeof(msg) - 1] = '\0';
+            fntFitString(gPS5SemiBoldFont, msg, dlgW - 48);
+            fntRenderString(gPS5SemiBoldFont, dlgX + dlgW / 2, dlgY + 38, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, msg,
+                            AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
+
+            // Glossy Frutiger Aero progress bar
+            {
+                int trackX = dlgX + 28;
+                int trackY = dlgY + 74;
+                int trackW = dlgW - 56;
+                int trackH = 14;
+                int pct = gPS5FilesOpPercent;
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                thmDrawAeroGlassPanel(trackX, trackY, trackW, trackH, 7,
+                                      GS_SETREG_RGBA(0xC2, 0xE6, 0xF8, 0x78),
+                                      GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x26);
+                if (pct > 0) {
+                    int barW = (trackW * pct) / 100;
+                    if (barW < 10) barW = 10;
+                    thmDrawAeroGlassPanel(trackX, trackY, barW, trackH, 7,
+                                          GS_SETREG_RGBA(0x14, 0xC6, 0xA8, 0x7C),
+                                          GS_SETREG_RGBA(0xEC, 0xFF, 0xFA, 0x80), 0x4E);
+                }
+            }
+            drawPS5DeviceLoadingOverlay();
+        }
     } else {
         extern int gPS5SubSel;
         extern int gPS5TempVMode;
@@ -4609,6 +4882,137 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             drawPS5SmbDialogOverlay();
             drawPS5SmbCheckDialogOverlay();
             return;
+        } else if (gPS5SettingsPage == 2) {
+            int listTopY = 76;
+            int listBottomY = 402;
+            int advRowY = 104;
+            int advRowStep = 38;
+            int advFocusY = advRowY + gPS5AdvSettingsSel * advRowStep;
+            int advScrollOffset = 0;
+            int rightX = screenWidth - 58;
+            int footerY = screenHeight - 47;
+            static const char *startModes[3] = {"Off", "Manual", "Auto"};
+            int i;
+
+            if (advFocusY > listBottomY - 34)
+                advScrollOffset = advFocusY - (listBottomY - 34);
+            else if (advFocusY < listTopY + 28)
+                advScrollOffset = advFocusY - (listTopY + 28);
+            advRowY -= advScrollOffset;
+
+            thmDrawAeroBackground();
+            thmDrawAeroGlassPanel(34, 22, screenWidth - 68, 44, 14,
+                                  GS_SETREG_RGBA(0xE8, 0xF9, 0xFF, 0x6E),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x38);
+            fntRenderString(gPS5HeaderFont, 54, 44, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "Advanced Settings",
+                            AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
+            fntRenderString(gPS5SmallFont, screenWidth - 54, 44, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, "PS2 Loader",
+                            AERO_FONT_RGBA(0x0E, 0x62, 0x9C, 0x80));
+
+            thmDrawAeroGlassPanel(34, listTopY, screenWidth - 68, listBottomY - listTopY, 16,
+                                  GS_SETREG_RGBA(0xE8, 0xF9, 0xFF, 0x68),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x30);
+
+            for (i = 0; i < 14; i++) {
+                char value[96];
+                const char *label = "";
+                int y = advRowY + i * advRowStep;
+                int focused = (gPS5AdvSettingsSel == i);
+
+                if (y < listTopY + 18 || y > listBottomY - 20)
+                    continue;
+
+                switch (i) {
+                    case 0:
+                        label = "Aspect Ratio";
+                        snprintf(value, sizeof(value), "< %s >", gWideScreen ? "16:9 Widescreen" : "4:3 Standard");
+                        break;
+                    case 1:
+                        label = "TV Overscan";
+                        snprintf(value, sizeof(value), "< %d >", gOverscan);
+                        break;
+                    case 2:
+                        label = "Display X Offset";
+                        snprintf(value, sizeof(value), "< %d >", gXOff);
+                        break;
+                    case 3:
+                        label = "Display Y Offset";
+                        snprintf(value, sizeof(value), "< %d >", gYOff);
+                        break;
+                    case 4:
+                        label = "IGR / Exit Path";
+                        snprintf(value, sizeof(value), "%s", gExitPath[0] ? gExitPath : "Browser");
+                        break;
+                    case 5:
+                        label = "Write Operations";
+                        snprintf(value, sizeof(value), "< %s >", gEnableWrite ? "On" : "Off");
+                        break;
+                    case 6:
+                        label = "Remember Last Game";
+                        snprintf(value, sizeof(value), "< %s >", gRememberLastPlayed ? "On" : "Off");
+                        break;
+                    case 7:
+                        label = "USB / BDM Mode";
+                        snprintf(value, sizeof(value), "< %s >", startModes[(gBDMStartMode >= 0 && gBDMStartMode < 3) ? gBDMStartMode : 0]);
+                        break;
+                    case 8:
+                        label = "MX4SIO Support";
+                        snprintf(value, sizeof(value), "< %s >", gEnableMX4SIO ? "On" : "Off");
+                        break;
+                    case 9:
+                        label = "Internal HDD (APA)";
+                        snprintf(value, sizeof(value), "< %s >", startModes[(gHDDStartMode >= 0 && gHDDStartMode < 3) ? gHDDStartMode : 0]);
+                        break;
+                    case 10:
+                        label = "Internal HDD (exFAT)";
+                        snprintf(value, sizeof(value), "< %s >", gEnableBdmHDD ? "On" : "Off");
+                        break;
+                    case 11:
+                        label = "Menu Music (BGM)";
+                        snprintf(value, sizeof(value), "< %s >", gEnableBGM ? "On" : "Off");
+                        break;
+                    case 12:
+                        label = "Exit PS2 Loader";
+                        snprintf(value, sizeof(value), "Exit >");
+                        break;
+                    case 13:
+                        label = "Power Off PS2";
+                        snprintf(value, sizeof(value), "Shutdown >");
+                        break;
+                }
+
+                fntFitString(focused ? gPS5SemiBoldFont : gPS5RegFont, value, 240);
+                if (focused)
+                    thmDrawAeroPill(48, y - 15, screenWidth - 96, 30, 1);
+                fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, rowX, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, label,
+                                focused ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x0B, 0x3B, 0x6A, 0x80));
+                fntRenderString(focused ? gPS5SemiBoldFont : gPS5RegFont, rightX, y, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, value,
+                                focused ? AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80) : AERO_FONT_RGBA(0x10, 0x64, 0x9E, 0x80));
+            }
+
+            drawAeroFooterBar();
+            {
+                thmDrawAeroIconAndText(CROSS_ICON, "Modify", gPS5SmallFont, 50, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+                int nextRightX = thmDrawAeroRightIconAndText(CIRCLE_ICON, "Back", gPS5SmallFont, screenWidth - 50, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+                thmDrawAeroRightIconAndText(SQUARE_ICON, "Save", gPS5SmallFont, nextRightX - 20, footerY, AERO_FONT_RGBA(0x08, 0x34, 0x62, 0x80), 0x80);
+            }
+
+            if (gPS5SaveNotifyFrame && guiFrameId >= (int)gPS5SaveNotifyFrame && guiFrameId - (int)gPS5SaveNotifyFrame < 120) {
+                int toastW = 224;
+                int toastH = 42;
+                int toastX = (screenWidth - toastW) / 2;
+                int toastY = 358;
+                thmDrawAeroGlassPanel(toastX, toastY, toastW, toastH, 14,
+                                      GS_SETREG_RGBA(0x14, 0xB8, 0x96, 0x7A),
+                                      GS_SETREG_RGBA(0xE8, 0xFF, 0xF8, 0x80), 0x46);
+                fntRenderString(gPS5SemiBoldFont, toastX + toastW / 2, toastY + toastH / 2, ALIGN_CENTER | ALIGN_VCENTER, 0, 0, "Save Successful",
+                                AERO_FONT_RGBA(0xFF, 0xFF, 0xFF, 0x80));
+            } else if (gPS5SaveNotifyFrame && guiFrameId - (int)gPS5SaveNotifyFrame >= 120) {
+                gPS5SaveNotifyFrame = 0;
+            }
+
+            drawPS5SaveBusyOverlay();
+            return;
         }
 
         // Main Settings Tab (Frutiger Aero 4:3 Layout)
@@ -4670,7 +5074,7 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             snprintf(controllerStr, sizeof(controllerStr), "< %s >", controllerText);
             drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 6), "Controller", controllerStr, gPS5SubSel == 6);
 
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 7), "Advanced Settings", "Open OPL Menu >", gPS5SubSel == 9);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 7), "Advanced Settings", "Configure >", gPS5SubSel == 9);
         }
 
         // 2. Quick action Frutiger Aero crystal cards (only draw when visible below top bar)

@@ -1143,7 +1143,7 @@ void menuRenderMenu()
                               GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x38);
         fntRenderString(headerFont, 54, 44, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "Advanced Settings",
                         AERO_FONT_RGBA(0x06, 0x32, 0x5E, 0x80));
-        fntRenderString(smallFont, scrW - 54, 44, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, "OPL Full Menu",
+        fntRenderString(smallFont, scrW - 54, 44, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, "PS2 Loader",
                         AERO_FONT_RGBA(0x0E, 0x62, 0x9C, 0x80));
 
         // Main Frosted Aero Panel
@@ -1292,8 +1292,31 @@ int gPS5ControllerLogNavTestEnabled = 0;
 unsigned int gPS5ControllerLogBridgePadData = 0;
 int gPS5XboxNavEnabled = 0;
 unsigned int gPS5XboxNavPadData = 0;
-int gPS5AdvancedMenuOpen = 0;
 int gPS5XboxControllerConnected = 0;
+int gPS5AdvSettingsSel = 0;
+#define PS5_ADV_SETTINGS_COUNT 14
+
+volatile int gPS5FilesBusy = 0;
+int gPS5FilesScanned = 0;
+int gPS5FilesSelected = 0;
+int gPS5FilesItemCount = 0;
+char gPS5FilesCurrentPath[PS5_FILES_PATH_MAX] = "";
+ps5_file_item_t gPS5Files[PS5_FILES_MAX_ITEMS];
+char gPS5FilesClipPath[PS5_FILES_PATH_MAX] = "";
+char gPS5FilesClipName[PS5_FILES_NAME_MAX] = "";
+int gPS5FilesClipIsDir = 0;
+int gPS5FilesClipMode = 0; // 0 = empty, 1 = copy, 2 = cut
+int gPS5FilesActionMenuOpen = 0;
+int gPS5FilesActionSel = 0;
+int gPS5FilesConfirmOpen = 0;
+int gPS5FilesConfirmFocus = 0;
+char gPS5FilesOpMessage[128] = "";
+int gPS5FilesOpPercent = 0;
+char gPS5FilesToast[96] = "";
+unsigned int gPS5FilesToastFrame = 0;
+static volatile int gPS5FilesScanQueued = 0;
+static char gPS5FilesPendingDeletePath[PS5_FILES_PATH_MAX] = "";
+static int gPS5FilesPendingDeleteIsDir = 0;
 char gPS5ControllerLogDevice[96] = "DEVICE: not detected";
 char gPS5ControllerLogLatest[192] = "Latest: no report";
 char gPS5ControllerLogPressed[128] = "Pressed: no input found";
@@ -2120,11 +2143,662 @@ void ps5PollXboxNavigation(void)
     }
 }
 
-void ps5OpenAdvancedSettings(void)
+static void ps5FilesSetToast(const char *msg)
 {
-    gPS5AdvancedMenuOpen = 1;
-    menuInitMainMenu();
-    guiSwitchScreen(GUI_SCREEN_MENU);
+    extern int guiFrameId;
+    if (msg == NULL)
+        return;
+    strncpy(gPS5FilesToast, msg, sizeof(gPS5FilesToast) - 1);
+    gPS5FilesToast[sizeof(gPS5FilesToast) - 1] = '\0';
+    gPS5FilesToastFrame = guiFrameId;
+}
+
+static void ps5FilesJoinPath(char *dst, int dstSize, const char *dir, const char *name)
+{
+    int len;
+    if (dstSize <= 0)
+        return;
+    len = strlen(dir);
+    if (len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\' || (dir[len - 1] == ':' && strncmp(dir, "pfs", 3) == 0)))
+        snprintf(dst, dstSize, "%s%s", dir, name);
+    else
+        snprintf(dst, dstSize, "%s/%s", dir, name);
+}
+
+static int ps5FilesTryOpenDir(const char *root, char *resolvedPath, int resolvedSize)
+{
+    DIR *dir = opendir(root);
+    if (dir != NULL) {
+        closedir(dir);
+        if (resolvedPath != NULL) {
+            strncpy(resolvedPath, root, resolvedSize - 1);
+            resolvedPath[resolvedSize - 1] = '\0';
+        }
+        return 1;
+    }
+    int len = strlen(root);
+    if (len > 1 && len < resolvedSize - 2) {
+        char alt[PS5_FILES_PATH_MAX];
+        if (root[len - 1] == '/') {
+            strncpy(alt, root, len - 1);
+            alt[len - 1] = '\0';
+        } else {
+            snprintf(alt, sizeof(alt), "%s/", root);
+        }
+        dir = opendir(alt);
+        if (dir != NULL) {
+            closedir(dir);
+            if (resolvedPath != NULL) {
+                strncpy(resolvedPath, alt, resolvedSize - 1);
+                resolvedPath[resolvedSize - 1] = '\0';
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void ps5FilesAddDevice(const char *label, const char *root)
+{
+    char resolved[PS5_FILES_PATH_MAX];
+    ps5_file_item_t *it;
+
+    if (gPS5FilesItemCount >= PS5_FILES_MAX_ITEMS)
+        return;
+    if (!ps5FilesTryOpenDir(root, resolved, sizeof(resolved)))
+        return;
+
+    it = &gPS5Files[gPS5FilesItemCount++];
+    memset(it, 0, sizeof(*it));
+    strncpy(it->name, label, sizeof(it->name) - 1);
+    strncpy(it->path, resolved, sizeof(it->path) - 1);
+    it->isDir = 1;
+    it->isParent = 0;
+    it->isDevice = 1;
+    it->size = 0;
+}
+
+static void ps5FilesSortRange(int startIdx, int count)
+{
+    int i, j;
+    for (i = startIdx; i < count - 1; i++) {
+        for (j = i + 1; j < count; j++) {
+            int swapIt = 0;
+            if (gPS5Files[i].isDir != gPS5Files[j].isDir) {
+                if (!gPS5Files[i].isDir && gPS5Files[j].isDir)
+                    swapIt = 1;
+            } else if (strcasecmp(gPS5Files[i].name, gPS5Files[j].name) > 0) {
+                swapIt = 1;
+            }
+            if (swapIt) {
+                ps5_file_item_t tmp = gPS5Files[i];
+                gPS5Files[i] = gPS5Files[j];
+                gPS5Files[j] = tmp;
+            }
+        }
+    }
+}
+
+static void ps5FilesScanTask(void)
+{
+    int i;
+
+    gPS5FilesBusy = 1;
+    gPS5FilesScanned = 1;
+    gPS5FilesOpPercent = 0;
+    snprintf(gPS5FilesOpMessage, sizeof(gPS5FilesOpMessage), "Reading folder...");
+    gPS5FilesItemCount = 0;
+    memset(gPS5Files, 0, sizeof(gPS5Files));
+
+    if (gPS5FilesCurrentPath[0] == '\0') {
+        item_list_t *eth;
+        ps5FilesAddDevice("Memory Card 1  (mc0:)", "mc0:/");
+        ps5FilesAddDevice("Memory Card 2  (mc1:)", "mc1:/");
+
+        for (i = 0; i < MAX_BDM_DEVICES; i++) {
+            item_list_t *support = bdmGetDeviceObject(i);
+            char root[16];
+            char label[64];
+            snprintf(root, sizeof(root), "mass%d:", i);
+            if (support != NULL && support->enabled)
+                snprintf(label, sizeof(label), "%s  (mass%d:)", ps5AppsBdmDeviceLabel(support), i);
+            else
+                snprintf(label, sizeof(label), "USB %d  (mass%d:)", i + 1, i);
+            ps5FilesAddDevice(label, root);
+        }
+
+        ps5FilesAddDevice("Internal HDD  (pfs0:)", "pfs0:");
+
+        eth = ethGetObject(0);
+        if (eth != NULL && eth->enabled && gNetworkStartup == 0) {
+            ps5FilesAddDevice("SMB Network  (smb0:)", "smb0:/");
+        }
+    } else {
+        char openPath[PS5_FILES_PATH_MAX];
+        DIR *dir = NULL;
+        struct dirent *entry;
+
+        // Always add ".." parent entry at index 0
+        {
+            ps5_file_item_t *parent = &gPS5Files[gPS5FilesItemCount++];
+            memset(parent, 0, sizeof(*parent));
+            strncpy(parent->name, "..", sizeof(parent->name) - 1);
+            strncpy(parent->path, "..", sizeof(parent->path) - 1);
+            parent->isDir = 1;
+            parent->isParent = 1;
+            parent->isDevice = 0;
+        }
+
+        if (ps5FilesTryOpenDir(gPS5FilesCurrentPath, openPath, sizeof(openPath))) {
+            dir = opendir(openPath);
+        }
+
+        if (dir != NULL) {
+            while ((entry = readdir(dir)) != NULL && gPS5FilesItemCount < PS5_FILES_MAX_ITEMS) {
+                char fullPath[PS5_FILES_PATH_MAX];
+                struct stat st;
+                int isDir = 0;
+                unsigned long long fileSize = 0;
+                ps5_file_item_t *it;
+
+                if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+                    continue;
+
+                ps5FilesJoinPath(fullPath, sizeof(fullPath), openPath, entry->d_name);
+
+                if (entry->d_type == DT_DIR) {
+                    isDir = 1;
+                } else {
+                    if (stat(fullPath, &st) == 0) {
+                        if (S_ISDIR(st.st_mode))
+                            isDir = 1;
+                        else
+                            fileSize = (unsigned long long)st.st_size;
+                    }
+                }
+
+                it = &gPS5Files[gPS5FilesItemCount++];
+                memset(it, 0, sizeof(*it));
+                strncpy(it->name, entry->d_name, sizeof(it->name) - 1);
+                strncpy(it->path, fullPath, sizeof(it->path) - 1);
+                it->isDir = isDir;
+                it->isParent = 0;
+                it->isDevice = 0;
+                it->size = fileSize;
+            }
+            closedir(dir);
+            if (gPS5FilesItemCount > 2)
+                ps5FilesSortRange(1, gPS5FilesItemCount);
+        }
+    }
+
+    if (gPS5FilesSelected >= gPS5FilesItemCount)
+        gPS5FilesSelected = gPS5FilesItemCount > 0 ? gPS5FilesItemCount - 1 : 0;
+    if (gPS5FilesSelected < 0)
+        gPS5FilesSelected = 0;
+
+    gPS5FilesOpMessage[0] = '\0';
+    gPS5FilesOpPercent = 0;
+    gPS5FilesBusy = 0;
+    gPS5FilesScanQueued = 0;
+}
+
+void ps5QueueFilesScan(int force)
+{
+    if (gPS5FilesBusy || gPS5FilesScanQueued)
+        return;
+    if (!force && gPS5FilesScanned)
+        return;
+
+    gPS5FilesScanQueued = 1;
+    gPS5FilesBusy = 1;
+    if (ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5FilesScanTask) < 0) {
+        gPS5FilesBusy = 0;
+        gPS5FilesScanQueued = 0;
+    }
+}
+
+static void ps5FilesGoUp(void)
+{
+    char *colon;
+    char *lastSlash;
+    int len;
+
+    if (gPS5FilesCurrentPath[0] == '\0')
+        return;
+
+    len = strlen(gPS5FilesCurrentPath);
+    while (len > 0 && gPS5FilesCurrentPath[len - 1] == '/') {
+        // Keep trailing slash only if right after colon check below
+        if (len >= 2 && gPS5FilesCurrentPath[len - 2] == ':')
+            break;
+        gPS5FilesCurrentPath[--len] = '\0';
+    }
+
+    colon = strchr(gPS5FilesCurrentPath, ':');
+    if (colon == NULL) {
+        gPS5FilesCurrentPath[0] = '\0';
+    } else if (colon[1] == '\0' || (colon[1] == '/' && colon[2] == '\0')) {
+        // Already at device root -> back to Device List
+        gPS5FilesCurrentPath[0] = '\0';
+    } else {
+        lastSlash = strrchr(gPS5FilesCurrentPath, '/');
+        if (lastSlash != NULL && lastSlash > colon + 1) {
+            *lastSlash = '\0';
+        } else if (lastSlash == colon + 1) {
+            colon[2] = '\0';
+        } else {
+            colon[1] = '\0';
+        }
+    }
+
+    gPS5FilesSelected = 0;
+    ps5QueueFilesScan(1);
+}
+
+static int ps5FilesCopySingleFile(const char *srcPath, const char *dstPath)
+{
+    int srcFd, dstFd;
+    struct stat st;
+    unsigned long long total = 0;
+    unsigned long long done = 0;
+    u8 *buf;
+    int r, w;
+    const int bufSize = 32768;
+
+    if (strcasecmp(srcPath, dstPath) == 0)
+        return 0;
+
+    if (stat(srcPath, &st) == 0 && st.st_size > 0)
+        total = (unsigned long long)st.st_size;
+
+    srcFd = open(srcPath, O_RDONLY);
+    if (srcFd < 0)
+        return -1;
+
+    dstFd = open(dstPath, O_WRONLY | O_CREAT | O_TRUNC);
+    if (dstFd < 0) {
+        close(srcFd);
+        return -1;
+    }
+
+    buf = (u8 *)malloc(bufSize);
+    if (buf == NULL) {
+        close(srcFd);
+        close(dstFd);
+        return -1;
+    }
+
+    while ((r = read(srcFd, buf, bufSize)) > 0) {
+        w = write(dstFd, buf, r);
+        if (w != r) {
+            free(buf);
+            close(srcFd);
+            close(dstFd);
+            unlink(dstPath);
+            return -1;
+        }
+        done += (unsigned long long)w;
+        if (total > 0) {
+            int pct = (int)((done * 100ULL) / total);
+            if (pct > 100) pct = 100;
+            gPS5FilesOpPercent = pct;
+        }
+    }
+
+    free(buf);
+    close(srcFd);
+    close(dstFd);
+    gPS5FilesOpPercent = 100;
+    return (r < 0) ? -1 : 0;
+}
+
+static int ps5FilesCopyRecursive(const char *srcPath, const char *dstPath, int isDir, int depth)
+{
+    DIR *dir;
+    struct dirent *entry;
+    int srcLen;
+
+    if (depth > 10)
+        return -1;
+
+    // Guard against copying a directory into itself
+    srcLen = strlen(srcPath);
+    if (strncasecmp(dstPath, srcPath, srcLen) == 0 && (dstPath[srcLen] == '\0' || dstPath[srcLen] == '/'))
+        return -1;
+
+    if (!isDir) {
+        snprintf(gPS5FilesOpMessage, sizeof(gPS5FilesOpMessage), "Copying %s...", ps5AppsBaseName(srcPath));
+        return ps5FilesCopySingleFile(srcPath, dstPath);
+    }
+
+    mkdir(dstPath, 0777);
+    dir = opendir(srcPath);
+    if (dir == NULL)
+        return -1;
+
+    while ((entry = readdir(dir)) != NULL) {
+        char childSrc[PS5_FILES_PATH_MAX];
+        char childDst[PS5_FILES_PATH_MAX];
+        struct stat st;
+        int childDir = 0;
+
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        ps5FilesJoinPath(childSrc, sizeof(childSrc), srcPath, entry->d_name);
+        ps5FilesJoinPath(childDst, sizeof(childDst), dstPath, entry->d_name);
+
+        if (entry->d_type == DT_DIR)
+            childDir = 1;
+        else if (stat(childSrc, &st) == 0 && S_ISDIR(st.st_mode))
+            childDir = 1;
+
+        if (ps5FilesCopyRecursive(childSrc, childDst, childDir, depth + 1) < 0) {
+            closedir(dir);
+            return -1;
+        }
+    }
+
+    closedir(dir);
+    return 0;
+}
+
+static int ps5FilesDeleteRecursive(const char *path, int isDir, int depth)
+{
+    DIR *dir;
+    struct dirent *entry;
+
+    if (depth > 10)
+        return -1;
+
+    if (!isDir) {
+        int rc = unlink(path);
+        if (rc < 0)
+            rc = remove(path);
+        return rc;
+    }
+
+    dir = opendir(path);
+    if (dir != NULL) {
+        while ((entry = readdir(dir)) != NULL) {
+            char child[PS5_FILES_PATH_MAX];
+            struct stat st;
+            int childDir = 0;
+
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+                continue;
+
+            ps5FilesJoinPath(child, sizeof(child), path, entry->d_name);
+            if (entry->d_type == DT_DIR)
+                childDir = 1;
+            else if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
+                childDir = 1;
+
+            ps5FilesDeleteRecursive(child, childDir, depth + 1);
+        }
+        closedir(dir);
+    }
+
+    return rmdir(path);
+}
+
+static void ps5FilesPasteTask(void)
+{
+    char dstPath[PS5_FILES_PATH_MAX];
+    int ok = 0;
+
+    gPS5FilesBusy = 1;
+    gPS5FilesOpPercent = 0;
+    snprintf(gPS5FilesOpMessage, sizeof(gPS5FilesOpMessage), "%s %s...",
+             gPS5FilesClipMode == 2 ? "Moving" : "Copying", gPS5FilesClipName);
+
+    if (gPS5FilesCurrentPath[0] != '\0' && gPS5FilesClipPath[0] != '\0' && gPS5FilesClipName[0] != '\0') {
+        ps5FilesJoinPath(dstPath, sizeof(dstPath), gPS5FilesCurrentPath, gPS5FilesClipName);
+
+        if (gPS5FilesClipMode == 2 && rename(gPS5FilesClipPath, dstPath) == 0) {
+            ok = 1;
+        } else if (ps5FilesCopyRecursive(gPS5FilesClipPath, dstPath, gPS5FilesClipIsDir, 0) == 0) {
+            if (gPS5FilesClipMode == 2)
+                ps5FilesDeleteRecursive(gPS5FilesClipPath, gPS5FilesClipIsDir, 0);
+            ok = 1;
+        }
+    }
+
+    if (ok) {
+        if (gPS5FilesClipMode == 2) {
+            gPS5FilesClipMode = 0;
+            gPS5FilesClipPath[0] = '\0';
+            gPS5FilesClipName[0] = '\0';
+            ps5FilesSetToast("Moved successfully!");
+        } else {
+            ps5FilesSetToast("Pasted successfully!");
+        }
+    } else {
+        ps5FilesSetToast("Paste failed!");
+    }
+
+    ps5FilesScanTask();
+}
+
+static void ps5FilesDeleteTask(void)
+{
+    int rc;
+
+    gPS5FilesBusy = 1;
+    gPS5FilesOpPercent = 50;
+    snprintf(gPS5FilesOpMessage, sizeof(gPS5FilesOpMessage), "Deleting %s...", ps5AppsBaseName(gPS5FilesPendingDeletePath));
+
+    rc = ps5FilesDeleteRecursive(gPS5FilesPendingDeletePath, gPS5FilesPendingDeleteIsDir, 0);
+    if (rc == 0)
+        ps5FilesSetToast("Deleted successfully!");
+    else
+        ps5FilesSetToast("Delete failed!");
+
+    gPS5FilesPendingDeletePath[0] = '\0';
+    ps5FilesScanTask();
+}
+
+static void ps5HandleFilesTabInput(void)
+{
+    if (!gPS5FilesScanned && !gPS5FilesBusy)
+        ps5QueueFilesScan(0);
+
+    if (gPS5FilesBusy)
+        return;
+
+    // Delete confirmation modal
+    if (gPS5FilesConfirmOpen) {
+        if (getKeyOn(KEY_LEFT) || getKeyOn(KEY_RIGHT)) {
+            sfxPlay(SFX_CURSOR);
+            gPS5FilesConfirmFocus = !gPS5FilesConfirmFocus;
+        } else if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+            gPS5FilesConfirmOpen = 0;
+            if (gPS5FilesConfirmFocus && gPS5FilesSelected >= 0 && gPS5FilesSelected < gPS5FilesItemCount &&
+                !gPS5Files[gPS5FilesSelected].isParent && !gPS5Files[gPS5FilesSelected].isDevice) {
+                sfxPlay(SFX_CONFIRM);
+                strncpy(gPS5FilesPendingDeletePath, gPS5Files[gPS5FilesSelected].path, sizeof(gPS5FilesPendingDeletePath) - 1);
+                gPS5FilesPendingDeletePath[sizeof(gPS5FilesPendingDeletePath) - 1] = '\0';
+                gPS5FilesPendingDeleteIsDir = gPS5Files[gPS5FilesSelected].isDir;
+                gPS5FilesBusy = 1;
+                if (ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5FilesDeleteTask) < 0)
+                    gPS5FilesBusy = 0;
+            } else {
+                sfxPlay(SFX_CANCEL);
+            }
+        } else if (getKeyOn(KEY_CIRCLE)) {
+            sfxPlay(SFX_CANCEL);
+            gPS5FilesConfirmOpen = 0;
+        }
+        return;
+    }
+
+    // Triangle File Action Menu modal (0: Copy, 1: Cut, 2: Paste, 3: New Folder, 4: Rename, 5: Delete, 6: Refresh)
+    if (gPS5FilesActionMenuOpen) {
+        const int actionCount = 7;
+        int hasFileSel = (gPS5FilesCurrentPath[0] != '\0' && gPS5FilesItemCount > 0 &&
+                          gPS5FilesSelected >= 0 && gPS5FilesSelected < gPS5FilesItemCount &&
+                          !gPS5Files[gPS5FilesSelected].isParent && !gPS5Files[gPS5FilesSelected].isDevice);
+
+        if (getKey(KEY_UP)) {
+            sfxPlay(SFX_CURSOR);
+            gPS5FilesActionSel = gPS5FilesActionSel > 0 ? gPS5FilesActionSel - 1 : actionCount - 1;
+        } else if (getKey(KEY_DOWN)) {
+            sfxPlay(SFX_CURSOR);
+            gPS5FilesActionSel = (gPS5FilesActionSel + 1) % actionCount;
+        } else if (getKeyOn(KEY_CIRCLE) || getKeyOn(KEY_TRIANGLE)) {
+            sfxPlay(SFX_CANCEL);
+            gPS5FilesActionMenuOpen = 0;
+        } else if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+            gPS5FilesActionMenuOpen = 0;
+            switch (gPS5FilesActionSel) {
+                case 0: // Copy
+                    if (hasFileSel) {
+                        sfxPlay(SFX_CONFIRM);
+                        strncpy(gPS5FilesClipPath, gPS5Files[gPS5FilesSelected].path, sizeof(gPS5FilesClipPath) - 1);
+                        gPS5FilesClipPath[sizeof(gPS5FilesClipPath) - 1] = '\0';
+                        strncpy(gPS5FilesClipName, gPS5Files[gPS5FilesSelected].name, sizeof(gPS5FilesClipName) - 1);
+                        gPS5FilesClipName[sizeof(gPS5FilesClipName) - 1] = '\0';
+                        gPS5FilesClipIsDir = gPS5Files[gPS5FilesSelected].isDir;
+                        gPS5FilesClipMode = 1;
+                        ps5FilesSetToast("Copied to clipboard");
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                    }
+                    break;
+                case 1: // Cut / Move
+                    if (hasFileSel) {
+                        sfxPlay(SFX_CONFIRM);
+                        strncpy(gPS5FilesClipPath, gPS5Files[gPS5FilesSelected].path, sizeof(gPS5FilesClipPath) - 1);
+                        gPS5FilesClipPath[sizeof(gPS5FilesClipPath) - 1] = '\0';
+                        strncpy(gPS5FilesClipName, gPS5Files[gPS5FilesSelected].name, sizeof(gPS5FilesClipName) - 1);
+                        gPS5FilesClipName[sizeof(gPS5FilesClipName) - 1] = '\0';
+                        gPS5FilesClipIsDir = gPS5Files[gPS5FilesSelected].isDir;
+                        gPS5FilesClipMode = 2;
+                        ps5FilesSetToast("Ready to move (Paste)");
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                    }
+                    break;
+                case 2: // Paste
+                    if (gPS5FilesCurrentPath[0] != '\0' && gPS5FilesClipMode != 0 && gPS5FilesClipPath[0] != '\0') {
+                        sfxPlay(SFX_CONFIRM);
+                        gPS5FilesBusy = 1;
+                        if (ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5FilesPasteTask) < 0)
+                            gPS5FilesBusy = 0;
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                        ps5FilesSetToast("Open a folder & copy first");
+                    }
+                    break;
+                case 3: // New Folder
+                    if (gPS5FilesCurrentPath[0] != '\0') {
+                        char folderName[64] = "NewFolder";
+                        if (diaShowKeyb(folderName, sizeof(folderName), 0, "New Folder Name") && folderName[0] != '\0') {
+                            char newPath[PS5_FILES_PATH_MAX];
+                            ps5FilesJoinPath(newPath, sizeof(newPath), gPS5FilesCurrentPath, folderName);
+                            if (mkdir(newPath, 0777) == 0) {
+                                sfxPlay(SFX_CONFIRM);
+                                ps5FilesSetToast("Folder created!");
+                            } else {
+                                sfxPlay(SFX_MESSAGE);
+                                ps5FilesSetToast("Could not create folder");
+                            }
+                            ps5QueueFilesScan(1);
+                        }
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                    }
+                    break;
+                case 4: // Rename
+                    if (hasFileSel) {
+                        char newName[PS5_FILES_NAME_MAX];
+                        strncpy(newName, gPS5Files[gPS5FilesSelected].name, sizeof(newName) - 1);
+                        newName[sizeof(newName) - 1] = '\0';
+                        if (diaShowKeyb(newName, sizeof(newName), 0, "Rename Item") && newName[0] != '\0' &&
+                            strcmp(newName, gPS5Files[gPS5FilesSelected].name) != 0) {
+                            char newPath[PS5_FILES_PATH_MAX];
+                            ps5FilesJoinPath(newPath, sizeof(newPath), gPS5FilesCurrentPath, newName);
+                            if (rename(gPS5Files[gPS5FilesSelected].path, newPath) == 0) {
+                                sfxPlay(SFX_CONFIRM);
+                                ps5FilesSetToast("Renamed successfully!");
+                            } else {
+                                sfxPlay(SFX_MESSAGE);
+                                ps5FilesSetToast("Rename failed");
+                            }
+                            ps5QueueFilesScan(1);
+                        }
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                    }
+                    break;
+                case 5: // Delete
+                    if (hasFileSel) {
+                        sfxPlay(SFX_CONFIRM);
+                        gPS5FilesConfirmOpen = 1;
+                        gPS5FilesConfirmFocus = 0; // Default to No for safety
+                    } else {
+                        sfxPlay(SFX_MESSAGE);
+                    }
+                    break;
+                case 6: // Refresh
+                    sfxPlay(SFX_CONFIRM);
+                    ps5QueueFilesScan(1);
+                    break;
+            }
+        }
+        return;
+    }
+
+    setButtonDelay(KEY_UP, 110);
+    setButtonDelay(KEY_DOWN, 110);
+
+    if (getKey(KEY_UP)) {
+        if (gPS5FilesItemCount > 0) {
+            sfxPlay(SFX_CURSOR);
+            gPS5FilesSelected = gPS5FilesSelected > 0 ? gPS5FilesSelected - 1 : gPS5FilesItemCount - 1;
+        }
+    } else if (getKey(KEY_DOWN)) {
+        if (gPS5FilesItemCount > 0) {
+            sfxPlay(SFX_CURSOR);
+            gPS5FilesSelected = (gPS5FilesSelected + 1) % gPS5FilesItemCount;
+        }
+    } else if (getKeyOn(KEY_CIRCLE)) {
+        if (gPS5FilesCurrentPath[0] != '\0') {
+            sfxPlay(SFX_CANCEL);
+            ps5FilesGoUp();
+        }
+    } else if (getKeyOn(KEY_SQUARE)) {
+        sfxPlay(SFX_CONFIRM);
+        ps5QueueFilesScan(1);
+    } else if (getKeyOn(KEY_TRIANGLE)) {
+        sfxPlay(SFX_CONFIRM);
+        gPS5FilesActionMenuOpen = 1;
+        gPS5FilesActionSel = 0;
+    } else if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+        if (gPS5FilesItemCount > 0 && gPS5FilesSelected >= 0 && gPS5FilesSelected < gPS5FilesItemCount) {
+            ps5_file_item_t *cur = &gPS5Files[gPS5FilesSelected];
+            if (cur->isParent) {
+                sfxPlay(SFX_CANCEL);
+                ps5FilesGoUp();
+            } else if (cur->isDir) {
+                sfxPlay(SFX_CONFIRM);
+                strncpy(gPS5FilesCurrentPath, cur->path, sizeof(gPS5FilesCurrentPath) - 1);
+                gPS5FilesCurrentPath[sizeof(gPS5FilesCurrentPath) - 1] = '\0';
+                gPS5FilesSelected = 0;
+                ps5QueueFilesScan(1);
+            } else if (ps5AppsNameEndsWithElf(cur->name)) {
+                sfxPlay(SFX_CONFIRM);
+                ps5DrawAppLaunchTransition();
+                sysExecElf(cur->path);
+            } else {
+                // Non-ELF file: open Action Menu directly for Copy/Move/Rename/Delete
+                sfxPlay(SFX_CONFIRM);
+                gPS5FilesActionMenuOpen = 1;
+                gPS5FilesActionSel = 0;
+            }
+        }
+    }
 }
 
 static void ps5CaptureControllerLogStep(void)
@@ -2619,7 +3293,7 @@ static void ps5SaveSettings(void)
 
 void menuHandleInputMenu()
 {
-    if (gPS5Mode && !gPS5AdvancedMenuOpen) {
+    if (gPS5Mode) {
         extern int gPS5TempVMode;
         extern int gPS5SubSel;
         extern int gVMode;
@@ -2822,6 +3496,121 @@ void menuHandleInputMenu()
                     }
                 }
                 return;
+            } else if (gPS5SettingsPage == 2) {
+                if (getKeyOn(KEY_CIRCLE)) {
+                    sfxPlay(SFX_CANCEL);
+                    gPS5SettingsPage = 0;
+                    return;
+                }
+
+                if (getKeyOn(KEY_SQUARE)) {
+                    sfxPlay(SFX_CONFIRM);
+                    ps5SaveSettings();
+                    return;
+                }
+
+                if (getKey(KEY_UP)) {
+                    sfxPlay(SFX_CURSOR);
+                    gPS5AdvSettingsSel = gPS5AdvSettingsSel > 0 ? gPS5AdvSettingsSel - 1 : PS5_ADV_SETTINGS_COUNT - 1;
+                } else if (getKey(KEY_DOWN)) {
+                    sfxPlay(SFX_CURSOR);
+                    gPS5AdvSettingsSel = (gPS5AdvSettingsSel + 1) % PS5_ADV_SETTINGS_COUNT;
+                }
+
+                if (getKey(KEY_LEFT) || getKey(KEY_RIGHT)) {
+                    int dir = getKey(KEY_RIGHT) ? 1 : -1;
+                    sfxPlay(SFX_CURSOR);
+                    switch (gPS5AdvSettingsSel) {
+                        case 0: // Aspect Ratio
+                            gWideScreen = !gWideScreen;
+                            rmSetAspectRatio((gWideScreen == 0) ? RM_ARATIO_4_3 : RM_ARATIO_16_9);
+                            break;
+                        case 1: // TV Overscan (0..30)
+                            gOverscan += dir;
+                            if (gOverscan < 0) gOverscan = 0;
+                            if (gOverscan > 30) gOverscan = 30;
+                            rmSetOverscan(gOverscan);
+                            break;
+                        case 2: // X Offset (-40..40)
+                            gXOff += dir;
+                            if (gXOff < -40) gXOff = -40;
+                            if (gXOff > 40) gXOff = 40;
+                            rmSetDisplayOffset(gXOff, gYOff);
+                            break;
+                        case 3: // Y Offset (-40..40)
+                            gYOff += dir;
+                            if (gYOff < -40) gYOff = -40;
+                            if (gYOff > 40) gYOff = 40;
+                            rmSetDisplayOffset(gXOff, gYOff);
+                            break;
+                        case 5: // Write Operations
+                            gEnableWrite = !gEnableWrite;
+                            break;
+                        case 6: // Remember Last Played
+                            gRememberLastPlayed = !gRememberLastPlayed;
+                            break;
+                        case 7: // USB / BDM Start Mode (0..2)
+                            gBDMStartMode = (gBDMStartMode + dir + 3) % 3;
+                            break;
+                        case 8: // MX4SIO
+                            gEnableMX4SIO = !gEnableMX4SIO;
+                            break;
+                        case 9: // Internal HDD (APA)
+                            gHDDStartMode = (gHDDStartMode + dir + 3) % 3;
+                            break;
+                        case 10: // Internal HDD (exFAT/GPT)
+                            gEnableBdmHDD = !gEnableBdmHDD;
+                            break;
+                        case 11: // Menu Music (BGM)
+                            gEnableBGM = !gEnableBGM;
+                            if (gEnableBGM && !isBgmPlaying())
+                                bgmStart();
+                            else if (!gEnableBGM && isBgmPlaying())
+                                bgmStop();
+                            break;
+                    }
+                }
+
+                if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+                    sfxPlay(SFX_CONFIRM);
+                    switch (gPS5AdvSettingsSel) {
+                        case 0:
+                            gWideScreen = !gWideScreen;
+                            rmSetAspectRatio((gWideScreen == 0) ? RM_ARATIO_4_3 : RM_ARATIO_16_9);
+                            break;
+                        case 4: // IGR / Exit Path
+                            ps5EditSmbText(gExitPath, sizeof(gExitPath), 0, "IGR / Exit ELF Path");
+                            break;
+                        case 5:
+                            gEnableWrite = !gEnableWrite;
+                            break;
+                        case 6:
+                            gRememberLastPlayed = !gRememberLastPlayed;
+                            break;
+                        case 8:
+                            gEnableMX4SIO = !gEnableMX4SIO;
+                            break;
+                        case 10:
+                            gEnableBdmHDD = !gEnableBdmHDD;
+                            break;
+                        case 11:
+                            gEnableBGM = !gEnableBGM;
+                            if (gEnableBGM && !isBgmPlaying())
+                                bgmStart();
+                            else if (!gEnableBGM && isBgmPlaying())
+                                bgmStop();
+                            break;
+                        case 12: // Exit PS2 Loader
+                            if (guiMsgBox(_l(_STR_CONFIRMATION_EXIT), 1, NULL))
+                                sysExecExit();
+                            break;
+                        case 13: // Power Off PS2
+                            if (guiMsgBox(_l(_STR_CONFIRMATION_POFF), 1, NULL))
+                                sysPowerOff();
+                            break;
+                    }
+                }
+                return;
             }
         }
 
@@ -3010,7 +3799,7 @@ void menuHandleInputMenu()
                 sfxPlay(SFX_CURSOR);
                 gPS5SubSel = 9;
             }
-        } else if (gPS5SubSel == 9) { // Focus is on Advanced Settings (Full OPL Menu)
+        } else if (gPS5SubSel == 9) { // Focus is on Advanced Settings (Native PS2 Loader Page)
             if (getKey(KEY_UP)) {
                 sfxPlay(SFX_CURSOR);
                 gPS5SubSel = 6;
@@ -3020,8 +3809,10 @@ void menuHandleInputMenu()
                 gPS5SubSel = 7;
             }
             if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+                extern int gPS5SettingsPage;
                 sfxPlay(SFX_CONFIRM);
-                ps5OpenAdvancedSettings();
+                gPS5SettingsPage = 2;
+                gPS5AdvSettingsSel = 0;
             }
         } else if (gPS5SubSel == 7) { // Focus is on Game Covers
             if (getKeyOn(KEY_LEFT) || getKeyOn(KEY_RIGHT)) {
@@ -3062,8 +3853,10 @@ void menuHandleInputMenu()
             }
         }
         if (getKeyOn(KEY_START)) {
+            extern int gPS5SettingsPage;
             sfxPlay(SFX_CONFIRM);
-            ps5OpenAdvancedSettings();
+            gPS5SettingsPage = 2;
+            gPS5AdvSettingsSel = 0;
         }
         return;
     }
@@ -3150,8 +3943,6 @@ void menuHandleInputMenu()
 
     if (getKeyOn(KEY_START) || getKeyOn(gSelectButton == KEY_CIRCLE ? KEY_CROSS : KEY_CIRCLE)) {
         sfxPlay(SFX_CANCEL);
-        gPS5AdvancedMenuOpen = 0;
-        gPS5SavedVMode = -1;
         guiSwitchScreen(GUI_SCREEN_MAIN);
     }
 }
@@ -3209,9 +4000,13 @@ void menuHandleInputMain()
         }
         if (ps5SmbConsumeInputWhileBusy())
             return;
+        if (gPS5ActiveTab == 3 && gPS5FilesBusy)
+            return;
         if (getKeyOn(KEY_L1)) {
             sfxPlay(SFX_CURSOR);
             if (gPS5ActiveTab == 1) {
+                extern int gPS5SettingsPage;
+                gPS5SettingsPage = 0;
                 if (gVMode != gPS5SavedVMode) {
                     gVMode = gPS5SavedVMode;
                     applyConfig(-1, -1, 0);
@@ -3220,25 +4015,40 @@ void menuHandleInputMain()
                 gPS5ShowCoverImages = gPS5SavedShowCoverImages;
                 gPS5ShowGamesLogo = gPS5SavedShowGamesLogo;
                 gPS5SortMode = gPS5SavedSortMode;
+                gPS5TempVMode = gPS5SavedVMode;
+                gPS5TempUISound = gPS5SavedUISound;
+                gPS5TempShowCoverImages = gPS5SavedShowCoverImages;
+                gPS5TempShowGamesLogo = gPS5SavedShowGamesLogo;
+                gPS5TempSortMode = gPS5SavedSortMode;
+                gPS5ActiveTab = 3; // Settings -> Files
+                ps5QueueFilesScan(0);
+                return;
             }
-            gPS5TempVMode = gPS5SavedVMode;
-            gPS5TempUISound = gPS5SavedUISound;
-            gPS5TempShowCoverImages = gPS5SavedShowCoverImages;
-            gPS5TempShowGamesLogo = gPS5SavedShowGamesLogo;
-            gPS5TempSortMode = gPS5SavedSortMode;
-            gPS5ActiveTab = gPS5ActiveTab == 1 ? 2 : 0;
-            if (gPS5ActiveTab == 2)
+            if (gPS5ActiveTab == 3) {
+                gPS5FilesActionMenuOpen = 0;
+                gPS5FilesConfirmOpen = 0;
+                gPS5ActiveTab = 2; // Files -> Apps
                 ps5QueueAppsScan(0);
+                return;
+            }
+            gPS5ActiveTab = 0; // Apps -> Games
             return;
         } else if (getKeyOn(KEY_R1)) {
             sfxPlay(SFX_CURSOR);
             if (gPS5ActiveTab == 0) {
-                gPS5ActiveTab = 2;
+                gPS5ActiveTab = 2; // Games -> Apps
                 ps5QueueAppsScan(0);
                 return;
             }
             if (gPS5ActiveTab == 2) {
+                gPS5ActiveTab = 3; // Apps -> Files
+                ps5QueueFilesScan(0);
+                return;
+            }
+            if (gPS5ActiveTab == 3) {
                 extern int gPS5SubSel;
+                gPS5FilesActionMenuOpen = 0;
+                gPS5FilesConfirmOpen = 0;
                 gPS5SavedVMode = gVMode; // Backup current resolution when switching to settings
                 gPS5TempVMode = gVMode;
                 gPS5SavedUISound = gPS5UISound;
@@ -3255,11 +4065,11 @@ void menuHandleInputMain()
                     gPS5SettingsPage = 0;
                 }
                 gPS5SubSel = 7;
-            }
-            gPS5ActiveTab = 1;
-            // Initialize mainMenuCurrent if needed
-            if (!menuGetMainMenuCurrent()) {
-                menuSetMainMenuCurrent(menuGetMainMenu());
+                gPS5ActiveTab = 1; // Files -> Settings
+                if (!menuGetMainMenuCurrent()) {
+                    menuSetMainMenuCurrent(menuGetMainMenu());
+                }
+                return;
             }
             return;
         }
@@ -3273,6 +4083,11 @@ void menuHandleInputMain()
 
         if (gPS5ActiveTab == 1) {
             menuHandleInputMenu();
+            return;
+        }
+
+        if (gPS5ActiveTab == 3) {
+            ps5HandleFilesTabInput();
             return;
         }
 
@@ -3416,8 +4231,27 @@ void menuHandleInputMain()
         }
     } else if (getKeyOn(KEY_START)) {
         if (gPS5Mode) {
+            extern int gPS5SettingsPage;
+            extern int gPS5TempVMode;
+            extern int gPS5UISound;
+            extern int gPS5ShowCoverImages;
+            extern int gPS5ShowGamesLogo;
+            extern int gPS5SortMode;
             sfxPlay(SFX_CONFIRM);
-            ps5OpenAdvancedSettings();
+            gPS5SavedVMode = gVMode;
+            gPS5TempVMode = gVMode;
+            gPS5SavedUISound = gPS5UISound;
+            gPS5TempUISound = gPS5UISound;
+            gPS5SavedShowCoverImages = gPS5ShowCoverImages;
+            gPS5TempShowCoverImages = gPS5ShowCoverImages;
+            gPS5SavedShowGamesLogo = gPS5ShowGamesLogo;
+            gPS5TempShowGamesLogo = gPS5ShowGamesLogo;
+            gPS5SavedSortMode = gPS5SortMode;
+            gPS5TempSortMode = gPS5SortMode;
+            ps5CopySmbSettingsToTemp();
+            gPS5ActiveTab = 1;
+            gPS5SettingsPage = 2;
+            gPS5AdvSettingsSel = 0;
         } else {
             // reinit main menu - show/hide items valid in the active context
             menuInitMainMenu();

@@ -9,6 +9,20 @@
 #define PS5_APPS_NAME_MAX   64
 #define PS5_APPS_PATH_MAX   256
 
+#define PS5_FILES_MAX_ITEMS 512
+#define PS5_FILES_NAME_MAX  96
+#define PS5_FILES_PATH_MAX  256
+
+typedef struct ps5_file_item
+{
+    char name[PS5_FILES_NAME_MAX];
+    char path[PS5_FILES_PATH_MAX];
+    int isDir;
+    int isParent;
+    int isDevice;
+    unsigned long long size;
+} ps5_file_item_t;
+
 typedef struct ps5_app_item
 {
     char name[PS5_APPS_NAME_MAX];
@@ -139,12 +153,32 @@ extern int gPS5AppsItemCount;
 extern int gPS5AppsGroupCount;
 extern ps5_app_item_t gPS5Apps[PS5_APPS_MAX_ITEMS];
 extern ps5_app_group_t gPS5AppGroups[PS5_APPS_MAX_GROUPS];
-extern int gPS5AdvancedMenuOpen;
 extern int gPS5XboxControllerConnected;
+extern int gPS5AdvSettingsSel;
+
+extern volatile int gPS5FilesBusy;
+extern int gPS5FilesScanned;
+extern int gPS5FilesSelected;
+extern int gPS5FilesItemCount;
+extern char gPS5FilesCurrentPath[PS5_FILES_PATH_MAX];
+extern ps5_file_item_t gPS5Files[PS5_FILES_MAX_ITEMS];
+extern char gPS5FilesClipPath[PS5_FILES_PATH_MAX];
+extern char gPS5FilesClipName[PS5_FILES_NAME_MAX];
+extern int gPS5FilesClipIsDir;
+extern int gPS5FilesClipMode; // 0 = empty, 1 = copy, 2 = cut
+extern int gPS5FilesActionMenuOpen;
+extern int gPS5FilesActionSel;
+extern int gPS5FilesConfirmOpen; // 0 = closed, 1 = delete confirm
+extern int gPS5FilesConfirmFocus; // 1 = Yes, 0 = No
+extern char gPS5FilesOpMessage[128];
+extern int gPS5FilesOpPercent;
+extern char gPS5FilesToast[96];
+extern unsigned int gPS5FilesToastFrame;
+
 void ps5QueueAppsScan(int force);
 void ps5LaunchSelectedApp(void);
 void ps5PollXboxNavigation(void);
-void ps5OpenAdvancedSettings(void);
+void ps5QueueFilesScan(int force);
 
 // Sets the selected item if it is found in the menu list
 void menuSetSelectedItem(menu_item_t *item);
