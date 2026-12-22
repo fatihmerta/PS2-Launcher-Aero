@@ -355,6 +355,17 @@ int ethLoadInitModules(void)
     return ret;
 }
 
+int ethEnsureHttpReady(void)
+{
+    // If Ethernet + ps2ip + httpclient are already loaded with a valid IP (e.g. active SMB session),
+    // DO NOT re-run ethInitApplyConfig() because NetManSetLinkMode/ps2ip_setconfig resets the link
+    // and breaks the active SMB TCP connection!
+    if (ethModulesLoaded && ethHasUsableConfig())
+        return 0;
+
+    return ethLoadInitModules();
+}
+
 void ethDisplayErrorStatus(void)
 {
     if (gPS5Mode) {

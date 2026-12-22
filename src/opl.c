@@ -127,6 +127,9 @@ static int gCoverLastSelectResult;
 static int gCoverLastRecvResult;
 static int gCoverLastSocketError;
 static volatile int gCoverTestThreadRunning;
+static char gCoverLastFailStage[24];
+static char gCoverLastFailPath[160];
+static char gCoverLastFailDetail[160];
 
 extern void *_gp;
 
@@ -2147,6 +2150,11 @@ static void coverBuildFolderPath(char *path, int pathSize, const char *prefix, c
             snprintf(path, pathSize, "%s%s", cleanPrefix, folder);
         else
             snprintf(path, pathSize, "%s\\%s", cleanPrefix, folder);
+    } else if (strncasecmp(cleanPrefix, "pfs", 3) == 0) {
+        if (len > 0 && cleanPrefix[len - 1] == ':')
+            snprintf(path, pathSize, "%s%s", cleanPrefix, folder);
+        else
+            snprintf(path, pathSize, "%s/%s", cleanPrefix, folder);
     } else {
         snprintf(path, pathSize, "%s/%s", cleanPrefix, folder);
     }
@@ -2221,11 +2229,9 @@ static int coverEnsureFolder(const char *prefix, const char *folder)
         return 0;
     }
 
-    {
-        int result = mkdir(path, 0777);
-        coverDebugLog("COVERSAVE mkdir result=%d path='%s'", result, path);
-        return result;
-    }
+    // Attempt mkdir; ignore EEXIST or driver quirks and let open() be the authoritative write test
+    mkdir(path, 0777);
+    return 0;
 }
 
 static int coverParseHttpUrl(const char *url, char *host, int hostSize, char *uri, int uriSize)
@@ -2343,20 +2349,18 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
 
     coverBuildAssetPath(path, sizeof(path), prefix, folder, startup, suffix, saveExt);
     coverDebugLog("COVERSAVE begin host='%s' uri='%s' path='%s'", host, uri, path);
+    strncpy(gCoverLastFailPath, path, sizeof(gCoverLastFailPath) - 1);
+    gCoverLastFailPath[sizeof(gCoverLastFailPath) - 1] = '\0';
 
     buffer = memalign(64, chunkSize);
     if (buffer == NULL) {
+        snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "MEMORY");
+        snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Out of EE RAM (%d bytes)", chunkSize);
         coverDebugLog("COVERSAVE alloc failed size=%d", chunkSize);
         return -ENOMEM;
     }
 
-    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) {
-        coverDebugLog("COVERSAVE open failed fd=%d path='%s'", fd, path);
-        free(buffer);
-        return fd;
-    }
-
+    fd = -1;
     result = 0;
     offset = 0;
     while (!gPS5CoverDownloadCancel && offset < COVER_IMAGE_MAX_SIZE) {
@@ -2382,6 +2386,8 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
                 gCoverLastUsedDns = 1;
                 gCoverLastStatusCode = 0;
                 gCoverLastContentLength = 0;
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "CONNECT");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Cannot reach %s (ip=%d dns=%d)", host, directResult, socket);
                 result = socket;
                 break;
             }
@@ -2393,6 +2399,8 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
             gCoverLastOffset = offset;
             gCoverLastStatusCode = 0;
             gCoverLastContentLength = 0;
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "CONNECT");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "DNS connect %s failed (rc=%d)", host, socket);
             result = socket;
             break;
         }
@@ -2430,46 +2438,77 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
             break;
         }
         if (gCoverLastStatusCode == 404 || gCoverLastStatusCode == 403) {
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "HTTP %d", gCoverLastStatusCode);
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Not found on server: %s", uri);
             result = -ENOENT;
             break;
         }
         if (fullGet && httpResult == 200 && length > 0) {
             if (!coverIsValidImageSig(buffer, length)) {
-                coverDebugLog("COVERSAVE invalid full img sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "BAD IMAGE");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Invalid sig %02X%02X%02X%02X len=%u",
+                         (unsigned char)buffer[0], length > 1 ? (unsigned char)buffer[1] : 0,
+                         length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0, length);
                 result = (length > 0 && buffer[0] == '<') ? -ENOENT : -EIO;
                 break;
             }
-            // If file filled buffer completely, signal retry with chunked range download
             if (gCoverLastContentLength > chunkSize) {
                 result = -EPIPE;
                 break;
             }
+            coverEnsureFolder(prefix, folder);
+            fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (fd < 0) {
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "FILE OPEN");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "open failed (fd=%d) on %s", fd, path);
+                result = fd;
+                break;
+            }
             result = coverWriteAll(fd, buffer, length);
-            if (result < 0)
-                coverDebugLog("COVERSAVE full write failed result=%d len=%u", result, length);
-            else
+            if (result < 0) {
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "FILE WRITE");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "write failed (rc=%d) on %s", result, path);
+            } else {
                 offset += length;
+            }
             break;
         }
         if (httpResult == 200 && offset == 0 && length >= chunkSize) {
-            coverDebugLog("COVERSAVE full response too large for chunk chunk=%d len=%u", chunkSize, length);
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "TOO BIG");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Response %d > chunk %d", gCoverLastContentLength, chunkSize);
             result = -EPIPE;
             break;
         }
         if (!((httpResult == 206 || (httpResult == 200 && offset == 0)) && length > 0)) {
-            coverDebugLog("COVERSAVE bad chunk offset=%lu http=%d len=%u", offset, httpResult, length);
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "HTTP ERR");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "http=%d status=%d len=%u sock=%d", httpResult, gCoverLastStatusCode, length, gCoverLastSocketError);
             result = httpResult < 0 ? httpResult : -EIO;
             break;
         }
         if (offset == 0 && !coverIsValidImageSig(buffer, length)) {
-            coverDebugLog("COVERSAVE invalid img sig len=%u first=%02x%02x%02x%02x", length, length > 0 ? (unsigned char)buffer[0] : 0, length > 1 ? (unsigned char)buffer[1] : 0, length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0);
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "BAD IMAGE");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Invalid sig %02X%02X%02X%02X len=%u",
+                     (unsigned char)buffer[0], length > 1 ? (unsigned char)buffer[1] : 0,
+                     length > 2 ? (unsigned char)buffer[2] : 0, length > 3 ? (unsigned char)buffer[3] : 0, length);
             result = (length > 0 && buffer[0] == '<') ? -ENOENT : -EIO;
             break;
         }
 
+        if (fd < 0) {
+            coverEnsureFolder(prefix, folder);
+            fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (fd < 0) {
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "FILE OPEN");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "open failed (fd=%d) on %s", fd, path);
+                result = fd;
+                break;
+            }
+        }
+
         result = coverWriteAll(fd, buffer, length);
         if (result < 0) {
-            coverDebugLog("COVERSAVE write failed result=%d offset=%lu len=%u", result, offset, length);
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "FILE WRITE");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "write failed (rc=%d) on %s", result, path);
             break;
         }
 
@@ -2487,17 +2526,21 @@ static int coverDownloadImageToDisk(const char *url, const char *prefix, const c
         result = -EFBIG;
     }
 
-    close(fd);
+    if (fd >= 0)
+        close(fd);
     free(buffer);
 
     if (result == 0 && offset > 512) {
         coverDebugLog("COVERSAVE success bytes=%lu path='%s'", offset, path);
         oplMarkGameCoverStatsDirty();
     } else {
-        int removeResult = remove(path);
-        coverDebugLog("COVERSAVE failed result=%d bytes=%lu remove=%d path='%s'", result, offset, removeResult, path);
-        if (result == 0)
+        if (fd >= 0)
+            remove(path);
+        if (result == 0) {
+            snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "SHORT FILE");
+            snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Only %lu bytes saved to %s", (unsigned long)offset, path);
             result = -EIO;
+        }
     }
 
     return result;
@@ -2661,13 +2704,16 @@ static void oplDownloadMissingGameCovers(void)
     }
 
     snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Preparing Network...");
+    gCoverLastFailStage[0] = '\0';
+    gCoverLastFailPath[0] = '\0';
+    gCoverLastFailDetail[0] = '\0';
     {
-        int netInitResult = ethLoadInitModules();
+        int netInitResult = ethEnsureHttpReady();
         if (netInitResult != 0 && !ethHasUsableConfig()) {
             gPS5CoverDownloadPercent = 100;
             gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_FAIL;
             snprintf(gPS5CoverDownloadTitle, sizeof(gPS5CoverDownloadTitle), "Download Covers");
-            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "PS2 has no internet connection.");
+            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "PS2 has no internet connection (net=%d).", netInitResult);
             return;
         }
     }
@@ -2782,10 +2828,15 @@ static void oplDownloadMissingGameCovers(void)
     gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_DONE;
     snprintf(gPS5CoverDownloadTitle, sizeof(gPS5CoverDownloadTitle), "Download complete");
     if (saveFailed > 0 && downloaded == 0) {
-        if (lastErrorCode == -1)
-            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "No covers downloaded\nYou need to allow write permission on your shared folder to download covers.");
-        else
-            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "No covers downloaded\nError code: %d", lastErrorCode);
+        if (lastErrorCode == -1 || strcmp(gCoverLastFailStage, "FILE OPEN") == 0 || strcmp(gCoverLastFailStage, "FILE WRITE") == 0) {
+            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl),
+                     "No covers saved (%s, rc=%d)\nAllow write permission on your SMB/USB folder.\n%s",
+                     gCoverLastFailStage[0] ? gCoverLastFailStage : "WRITE", lastErrorCode, gCoverLastFailDetail);
+        } else {
+            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl),
+                     "No covers downloaded (0/%d)\nStage: %s | rc=%d | HTTP=%d\n%s",
+                     queued, gCoverLastFailStage[0] ? gCoverLastFailStage : "ERR", lastErrorCode, gCoverLastStatusCode, gCoverLastFailDetail);
+        }
     }
     else if (saveFailed > 0)
         snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "%d/%d covers downloaded (%d unavailable on server)",
