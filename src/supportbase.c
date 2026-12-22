@@ -469,26 +469,61 @@ int sbReadList(base_game_info_t **list, const char *prefix, int *fsize, int *gam
     return count;
 }
 
+static int sbStartupLooksValid(const char *s)
+{
+    int i;
+    if (s == NULL || strlen(s) != GAME_STARTUP_MAX - 1)
+        return 0;
+    if (s[4] != '_' || s[8] != '.')
+        return 0;
+    for (i = 0; i < 4; i++) {
+        if (!((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z')))
+            return 0;
+    }
+    for (i = 5; i < 8; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    }
+    for (i = 9; i < 11; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    }
+    return 1;
+}
+
 int sbResolveISOStartup(base_game_info_t *game, const char *prefix, const char *sep)
 {
     char path[256];
     char startup[GAME_STARTUP_MAX];
     int MountFD;
 
-    if (game == NULL || game->format != GAME_FORMAT_ISO || game->startup[0] == '\0')
+    if (game == NULL || game->format != GAME_FORMAT_ISO)
         return -EINVAL;
 
-    if (strlen(game->startup) == GAME_STARTUP_MAX - 1 && game->startup[4] == '_' && game->startup[8] == '.')
+    if (sbStartupLooksValid(game->startup))
         return 0;
 
     snprintf(path, sizeof(path), "%s%s%s%s%s", prefix, game->media == SCECdPS2CD ? "CD" : "DVD", sep, game->name, game->extension);
     MountFD = fileXioMount("iso:", path, FIO_MT_RDONLY);
+    if (MountFD < 0 && sep[0] == '\\') {
+        snprintf(path, sizeof(path), "%s%s/%s%s", prefix, game->media == SCECdPS2CD ? "CD" : "DVD", game->name, game->extension);
+        MountFD = fileXioMount("iso:", path, FIO_MT_RDONLY);
+    }
     if (MountFD < 0)
         return MountFD;
 
     if (GetStartupExecName("iso:/SYSTEM.CNF;1", startup, GAME_STARTUP_MAX - 1) != 0) {
         fileXioUmount("iso:");
         return -EIO;
+    }
+
+    // Uppercase serial ID consistently (e.g. SLUS_209.46)
+    {
+        int i;
+        for (i = 0; startup[i] != '\0'; i++) {
+            if (startup[i] >= 'a' && startup[i] <= 'z')
+                startup[i] -= 32;
+        }
     }
 
     strncpy(game->startup, startup, GAME_STARTUP_MAX);

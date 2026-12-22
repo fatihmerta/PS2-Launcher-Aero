@@ -2466,7 +2466,7 @@ static int ensureNetCacheCapacity(void)
 
 static int ps5CacheTextMatches(const char *cached, const char *value)
 {
-    return value == NULL || value[0] == '\0' || strcmp(cached, value) == 0;
+    return value == NULL || value[0] == '\0' || cached[0] == '\0' || strcmp(cached, value) == 0;
 }
 
 static net_req_t *findNetCacheEntryForGame(const char *title, const char *startup, const char *devicePrefix)
@@ -2675,6 +2675,28 @@ int debugOpenProbe(const char *path)
     return open(path, O_RDONLY);
 }
 
+static int ps5StartupLooksResolved(const char *startup)
+{
+    int i;
+    if (startup == NULL || strlen(startup) != GAME_STARTUP_MAX - 1)
+        return 0;
+    if (startup[4] != '_' || startup[8] != '.')
+        return 0;
+    for (i = 0; i < 4; i++) {
+        if (!((startup[i] >= 'A' && startup[i] <= 'Z') || (startup[i] >= 'a' && startup[i] <= 'z')))
+            return 0;
+    }
+    for (i = 5; i < 8; i++) {
+        if (startup[i] < '0' || startup[i] > '9')
+            return 0;
+    }
+    for (i = 9; i < 11; i++) {
+        if (startup[i] < '0' || startup[i] > '9')
+            return 0;
+    }
+    return 1;
+}
+
 static void triggerNetFetch(const char *title, const char *startup, const char *devicePrefix, int allowDeviceProbe) {
     extern int gPS5ShowGamesLogo;
     char matchedPath[256];
@@ -2715,15 +2737,15 @@ static void triggerNetFetch(const char *title, const char *startup, const char *
     gNetCache[idx].hasColor = 0;
 
     matchedPath[0] = '\0';
-    if (allowDeviceProbe && startup && startup[0] != '\0') {
+    if (allowDeviceProbe && ps5StartupLooksResolved(startup)) {
         ps5BuildDeviceAssetPath(matchedPath, sizeof(matchedPath), devicePrefix, "ART", startup, "COV");
     }
-    if (matchedPath[0] == '\0') {
+    if (matchedPath[0] == '\0' && (!allowDeviceProbe || ps5StartupLooksResolved(startup))) {
         findBuiltInCoverForGame(title, matchedPath, sizeof(matchedPath));
     }
 
     char logoPath[256] = {0};
-    if (allowDeviceProbe && startup && startup[0] != '\0') {
+    if (allowDeviceProbe && ps5StartupLooksResolved(startup)) {
         ps5BuildDeviceAssetPath(logoPath, sizeof(logoPath), devicePrefix, "LOGO", startup, "LOGO");
     }
     strncpy(gNetCache[idx].logoPath, logoPath, sizeof(gNetCache[idx].logoPath) - 1);
@@ -2751,11 +2773,6 @@ static void triggerNetFetch(const char *title, const char *startup, const char *
         gNetCache[idx].coverPath[0] = '\0';
         gNetCache[idx].hasTex = -1;
     }
-}
-
-static int ps5StartupLooksResolved(const char *startup)
-{
-    return startup != NULL && strlen(startup) == GAME_STARTUP_MAX - 1 && startup[4] == '_' && startup[8] == '.';
 }
 
 static void ps5ResolveArtworkStartupTask(void)
@@ -2821,15 +2838,17 @@ static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_li
 
     cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
     if (cacheEntry != NULL) {
+        // Always resolve unresolved SMB ISO startup IDs (filename placeholders like "God of War ")
+        if (!ps5StartupLooksResolved(startup))
+            ps5QueueArtworkStartupResolve(list, sourceId, startup);
+
         // If SMB startup ID was just resolved, upgrade cache entry without clearing all other covers!
-        if (allowCardDeviceProbe && startup != NULL && startup[0] != '\0' && cacheEntry->startup[0] == '\0') {
+        if (allowCardDeviceProbe && ps5StartupLooksResolved(startup) && !ps5StartupLooksResolved(cacheEntry->startup)) {
             triggerNetFetch(title, startup, prefix, allowCardDeviceProbe);
             cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
             if (cacheEntry == NULL)
                 return NULL;
         }
-        if (cacheEntry->state == 2 && (cacheEntry->coverPath[0] == '\0' || (gPS5ShowGamesLogo && cacheEntry->logoPath[0] == '\0')))
-            ps5QueueArtworkStartupResolve(list, sourceId, startup);
         if (cacheEntry->state == 2 && cacheEntry->coverPath[0] != '\0') {
             cacheEntry->lastCoverFrame = gPS5TextureFrame;
             if (cacheEntry->hasTex == 0 && !isUnplugged && gPS5CarouselNavInterrupt <= 0 && gPS5TextureLoadsThisFrame < PS5_MAX_TEXTURE_LOADS_PER_FRAME) {
@@ -3731,9 +3750,10 @@ static void ps5RefreshUnresolvedCacheEntries(void)
 {
     int i;
     for (i = 0; i < gNetCacheCount; i++) {
-        if (gNetCache[i].startup[0] == '\0' || gNetCache[i].hasTex == -1) {
+        if (!ps5StartupLooksResolved(gNetCache[i].startup) || gNetCache[i].hasTex == -1) {
             unloadPS5CoverTexture(&gNetCache[i]);
             unloadPS5LogoTexture(&gNetCache[i]);
+            gNetCache[i].startup[0] = '\0';
             gNetCache[i].coverPath[0] = '\0';
             gNetCache[i].logoPath[0] = '\0';
             gNetCache[i].hasTex = 0;

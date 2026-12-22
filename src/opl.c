@@ -2587,6 +2587,42 @@ static void coverSetDownloadErrorMessage(int errorCode)
         snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Error code: %d", errorCode);
 }
 
+static int coverStartupLooksResolved(const char *s)
+{
+    int i;
+    if (s == NULL || strlen(s) != GAME_STARTUP_MAX - 1)
+        return 0;
+    if (s[4] != '_' || s[8] != '.')
+        return 0;
+    for (i = 0; i < 4; i++) {
+        if (!((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z')))
+            return 0;
+    }
+    for (i = 5; i < 8; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    }
+    for (i = 9; i < 11; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    }
+    return 1;
+}
+
+static void coverUppercaseStartup(const char *src, char *dst, int dstSize)
+{
+    int i;
+    if (dstSize <= 0)
+        return;
+    for (i = 0; src != NULL && src[i] != '\0' && i < dstSize - 1; i++) {
+        char c = src[i];
+        if (c >= 'a' && c <= 'z')
+            c -= 32;
+        dst[i] = c;
+    }
+    dst[i] = '\0';
+}
+
 static int coverGameNeedsDownload(item_list_t *support, int id)
 {
     char *prefix = support->itemGetPrefix != NULL ? support->itemGetPrefix(support) : NULL;
@@ -2594,6 +2630,10 @@ static int coverGameNeedsDownload(item_list_t *support, int id)
 
     if (startup == NULL || startup[0] == '\0')
         return 0;
+
+    // Unresolved SMB ISO games still have filename prefix in startup — queue them so we resolve SYSTEM.CNF!
+    if (!coverStartupLooksResolved(startup))
+        return support->mode == ETH_MODE;
 
     return !(coverHasAsset(prefix, "ART", startup, "COV") && coverHasAsset(prefix, "LOGO", startup, "LOGO"));
 }
@@ -2737,86 +2777,100 @@ static void oplDownloadMissingGameCovers(void)
                 return;
             }
 
-            // If SMB ISO startup ID hasn't been resolved yet, resolve it on-the-fly so its cover downloads too
+            // CRITICAL: SMB ISO games store the first 11 chars of filename in game->startup until
+            // sbResolveISOStartup() mounts the ISO and reads SYSTEM.CNF (e.g. SLUS_209.46)!
             prefix = support->itemGetPrefix != NULL ? support->itemGetPrefix(support) : NULL;
             startup = support->itemGetStartup(support, id);
-            if ((startup == NULL || startup[0] == '\0') && support->mode == ETH_MODE && support->itemGet != NULL && prefix != NULL) {
+            title = support->itemGetName != NULL ? support->itemGetName(support, id) : startup;
+            if (title == NULL || title[0] == '\0')
+                title = startup ? startup : "Game";
+
+            if (!coverStartupLooksResolved(startup) && support->mode == ETH_MODE && support->itemGet != NULL && prefix != NULL) {
                 base_game_info_t *game = (base_game_info_t *)support->itemGet(support, id);
                 if (game != NULL && game->format == GAME_FORMAT_ISO) {
+                    coverSetShortTitle(title);
+                    snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Reading Disc ID from ISO...");
                     sbResolveISOStartup(game, prefix, "\\");
                     startup = support->itemGetStartup(support, id);
                 }
             }
-            title = support->itemGetName != NULL ? support->itemGetName(support, id) : startup;
-            if (startup == NULL || startup[0] == '\0')
+            if (startup == NULL || !coverStartupLooksResolved(startup)) {
+                gPS5CoverDownloadFailures++;
+                saveFailed++;
+                lastErrorCode = -EINVAL;
+                snprintf(gCoverLastFailStage, sizeof(gCoverLastFailStage), "DISC ID");
+                snprintf(gCoverLastFailDetail, sizeof(gCoverLastFailDetail), "Could not read SYSTEM.CNF for '%s'", title);
                 continue;
-            if (title == NULL || title[0] == '\0')
-                title = startup;
+            }
             {
-                int needArt = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "ART", startup, "COV");
-                int needLogo = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "LOGO", startup, "LOGO");
+                char upperStartup[32];
+                int needArt, needLogo;
+
+                coverUppercaseStartup(startup, upperStartup, sizeof(upperStartup));
+                needArt = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "ART", upperStartup, "COV");
+                needLogo = (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL) || !coverHasAsset(prefix, "LOGO", upperStartup, "LOGO");
 
                 if (!needArt && !needLogo)
                     continue;
-            }
 
-            current++;
-            gPS5CoverDownloadCurrent = current;
-            gPS5CoverDownloadPercent = (current - 1) * 100 / queued;
-            coverSetShortTitle(title);
-            snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading...");
+                current++;
+                gPS5CoverDownloadCurrent = current;
+                gPS5CoverDownloadPercent = (current - 1) * 100 / queued;
+                coverSetShortTitle(title);
+                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading %s...", upperStartup);
 
-            artUrl[0] = '\0';
-            logoUrl[0] = '\0';
-            if (gPS5CoverDownloadCancel) {
-                gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
-                return;
-            }
-
-            // ps2api.appdadz.com serves covers as .jpg (with .png fallback) and logos as .png (/logo/ and /icons/)
-            snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.jpg", COVER_HTTP_HOST, startup);
-            snprintf(logoUrl, sizeof(logoUrl), "http://%s/logo/%s_LOGO.png", COVER_HTTP_HOST, startup);
-
-            if (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL || !coverHasAsset(prefix, "ART", startup, "COV")) {
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading cover...");
-                artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", startup, "COV");
-                if (artResult == -ENOENT && !gPS5CoverDownloadCancel) {
-                    snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.png", COVER_HTTP_HOST, startup);
-                    artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", startup, "COV");
-                }
-                if (artResult == -ECANCELED || gPS5CoverDownloadCancel) {
+                artUrl[0] = '\0';
+                logoUrl[0] = '\0';
+                if (gPS5CoverDownloadCancel) {
                     gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
                     snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
                     return;
                 }
 
-                if (artResult < 0 || !coverHasAsset(prefix, "ART", startup, "COV")) {
-                    gPS5CoverDownloadFailures++;
-                    saveFailed++;
-                    lastErrorCode = artResult;
-                    coverSetDownloadErrorMessage(artResult);
-                    continue;
-                }
-            }
+                // ps2api.appdadz.com is case-sensitive (uppercase IDs) and serves covers as .jpg (with .png fallback)
+                snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.jpg", COVER_HTTP_HOST, upperStartup);
+                snprintf(logoUrl, sizeof(logoUrl), "http://%s/logo/%s_LOGO.png", COVER_HTTP_HOST, upperStartup);
 
-            if (gPS5CoverDownloadMode == PS5_COVER_DOWNLOAD_FULL || !coverHasAsset(prefix, "LOGO", startup, "LOGO")) {
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading logo...");
-                logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", startup, "LOGO");
-                if (logoResult == -ENOENT && !gPS5CoverDownloadCancel) {
-                    snprintf(logoUrl, sizeof(logoUrl), "http://%s/icons/%s_LOGO.png", COVER_HTTP_HOST, startup);
-                    logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", startup, "LOGO");
-                }
-                if (logoResult == -ECANCELED || gPS5CoverDownloadCancel) {
-                    gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
-                    snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
-                    return;
-                }
-            }
+                if (needArt) {
+                    snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading %s cover...", upperStartup);
+                    artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", upperStartup, "COV");
+                    if (artResult == -ENOENT && !gPS5CoverDownloadCancel) {
+                        snprintf(artUrl, sizeof(artUrl), "http://%s/art/%s_COV.png", COVER_HTTP_HOST, upperStartup);
+                        artResult = coverDownloadImageToDiskRetry(artUrl, prefix, "ART", upperStartup, "COV");
+                    }
+                    if (artResult == -ECANCELED || gPS5CoverDownloadCancel) {
+                        gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
+                        snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
+                        return;
+                    }
 
-            if (coverHasAsset(prefix, "ART", startup, "COV")) {
-                downloaded++;
-                snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Image Saved...");
+                    if (artResult < 0 || !coverHasAsset(prefix, "ART", upperStartup, "COV")) {
+                        gPS5CoverDownloadFailures++;
+                        saveFailed++;
+                        lastErrorCode = artResult;
+                        coverSetDownloadErrorMessage(artResult);
+                        continue;
+                    }
+                }
+
+                if (needLogo) {
+                    snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Downloading %s logo...", upperStartup);
+                    logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", upperStartup, "LOGO");
+                    if (logoResult == -ENOENT && !gPS5CoverDownloadCancel) {
+                        snprintf(logoUrl, sizeof(logoUrl), "http://%s/icons/%s_LOGO.png", COVER_HTTP_HOST, upperStartup);
+                        logoResult = coverDownloadImageToDiskRetry(logoUrl, prefix, "LOGO", upperStartup, "LOGO");
+                    }
+                    if (logoResult == -ECANCELED || gPS5CoverDownloadCancel) {
+                        gPS5CoverDownloadStatus = PS5_COVER_DOWNLOAD_CANCELLED;
+                        snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Download cancelled");
+                        return;
+                    }
+                }
+
+                if (coverHasAsset(prefix, "ART", upperStartup, "COV")) {
+                    downloaded++;
+                    snprintf(gPS5CoverDownloadUrl, sizeof(gPS5CoverDownloadUrl), "Saved %s!", upperStartup);
+                }
             }
         }
     }
