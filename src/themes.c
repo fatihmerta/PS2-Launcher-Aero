@@ -931,6 +931,200 @@ static u8 aeroClampAlpha(float v)
     return (u8)(v + 0.5f);
 }
 
+typedef struct {
+    const char *name;
+    // 5 vertical sky gradient stops (0..255)
+    float s0[3], s1[3], s2[3], s3[3], s4[3];
+    // Horizon arc glow delta
+    float hillDelta[3];
+    // Active pill glow, fill, rim
+    u8 pillGlow[3];
+    u8 pillFill[3];
+    u8 pillRim[3];
+    // Wave ribbons
+    u8 wave1[3];
+    u8 wave2[3];
+    // Screensaver CRT-safe deep nocturnal backdrop & bubble tint
+    u8 ssDark[3];
+    u8 ssGlow[3];
+    u8 ssBubble[3];
+} aero_palette_t;
+
+static const aero_palette_t gAeroPalettes[4] = {
+    // 0: Aqua Sky (Classic Frutiger Aero cerulean & spring mint)
+    {
+        "Aqua Sky",
+        { 98.0f, 204.0f, 255.0f },
+        { 32.0f, 168.0f, 244.0f },
+        { 18.0f, 146.0f, 226.0f },
+        { 56.0f, 214.0f, 186.0f },
+        { 16.0f, 122.0f, 196.0f },
+        { 26.0f, 44.0f, -10.0f },
+        { 0x52, 0xE8, 0xFF }, { 0x0C, 0x98, 0xEE }, { 0xEE, 0xFC, 0xFF },
+        { 0xE0, 0xFB, 0xFF }, { 0x98, 0xFF, 0xDC },
+        { 0x04, 0x16, 0x2A }, { 0x1E, 0x9C, 0xE6 }, { 0x76, 0x80, 0x80 }
+    },
+    // 1: Sakura Pink (Fruity Girl Aero / Y2K rose-blossom & pearl lilac)
+    {
+        "Sakura Pink",
+        { 255.0f, 192.0f, 228.0f },
+        { 242.0f, 134.0f, 196.0f },
+        { 212.0f, 114.0f, 214.0f },
+        { 252.0f, 178.0f, 216.0f },
+        { 168.0f,  92.0f, 176.0f },
+        { 38.0f,  26.0f,  32.0f },
+        { 0xFF, 0xA8, 0xE8 }, { 0xE2, 0x48, 0x9E }, { 0xFF, 0xEC, 0xF8 },
+        { 0xFF, 0xE4, 0xF6 }, { 0xE4, 0xC4, 0xFF },
+        { 0x1E, 0x07, 0x1A }, { 0xE8, 0x58, 0xB8 }, { 0x80, 0x6A, 0x7C }
+    },
+    // 2: Mint Glass (2000s Eco-Crystal Wii/PS2 fresh emerald & ice aqua)
+    {
+        "Mint Glass",
+        { 168.0f, 250.0f, 226.0f },
+        {  56.0f, 212.0f, 178.0f },
+        {  22.0f, 176.0f, 152.0f },
+        { 118.0f, 236.0f, 168.0f },
+        {  18.0f, 132.0f, 126.0f },
+        {  30.0f,  42.0f,  12.0f },
+        { 0x76, 0xFF, 0xCC }, { 0x12, 0xB4, 0x8A }, { 0xE8, 0xFF, 0xF4 },
+        { 0xDC, 0xFF, 0xEE }, { 0xB4, 0xF8, 0xFF },
+        { 0x05, 0x1D, 0x18 }, { 0x24, 0xC8, 0x9C }, { 0x6E, 0x80, 0x78 }
+    },
+    // 3: Sunset Peach (Warm Y2K apricot-coral & golden pearlescent horizon)
+    {
+        "Sunset Peach",
+        { 255.0f, 214.0f, 170.0f },
+        { 250.0f, 152.0f, 118.0f },
+        { 232.0f, 118.0f, 126.0f },
+        { 255.0f, 194.0f, 132.0f },
+        { 176.0f,  86.0f, 108.0f },
+        {  40.0f,  28.0f,  10.0f },
+        { 0xFF, 0xC6, 0x88 }, { 0xE6, 0x68, 0x52 }, { 0xFF, 0xF2, 0xE4 },
+        { 0xFF, 0xEC, 0xD2 }, { 0xFF, 0xB8, 0xCC },
+        { 0x1F, 0x0C, 0x0A }, { 0xE8, 0x7E, 0x52 }, { 0x80, 0x72, 0x66 }
+    }
+};
+
+static int gAeroLoadedPalette = -1;
+
+static const aero_palette_t *aeroGetPalette(void)
+{
+    int idx = gPS5AeroPalette;
+    if (idx < 0 || idx > 3)
+        idx = 0;
+    return &gAeroPalettes[idx];
+}
+
+const char *thmGetAeroPaletteName(int idx)
+{
+    if (idx < 0 || idx > 3)
+        idx = 0;
+    return gAeroPalettes[idx].name;
+}
+
+static void aeroFillBgTexturePixels(void)
+{
+    struct pixel_32 { u8 r, g, b, a; };
+    const aero_palette_t *pal = aeroGetPalette();
+    int w = gAeroBgTex.Width;
+    int h = gAeroBgTex.Height;
+    int x, y;
+
+    if (!gAeroBgTex.Mem || w <= 0 || h <= 0)
+        return;
+
+    struct pixel_32 *p = (struct pixel_32 *)gAeroBgTex.Mem;
+    for (y = 0; y < h; y++) {
+        float v = (float)y / (float)(h - 1);
+        for (x = 0; x < w; x++) {
+            float u = (float)x / (float)(w - 1);
+            float r, g, b;
+
+            if (v < 0.28f) {
+                float t = v / 0.28f;
+                r = pal->s0[0] + (pal->s1[0] - pal->s0[0]) * t;
+                g = pal->s0[1] + (pal->s1[1] - pal->s0[1]) * t;
+                b = pal->s0[2] + (pal->s1[2] - pal->s0[2]) * t;
+            } else if (v < 0.58f) {
+                float t = (v - 0.28f) / 0.30f;
+                r = pal->s1[0] + (pal->s2[0] - pal->s1[0]) * t;
+                g = pal->s1[1] + (pal->s2[1] - pal->s1[1]) * t;
+                b = pal->s1[2] + (pal->s2[2] - pal->s1[2]) * t;
+            } else if (v < 0.82f) {
+                float t = (v - 0.58f) / 0.24f;
+                r = pal->s2[0] + (pal->s3[0] - pal->s2[0]) * t;
+                g = pal->s2[1] + (pal->s3[1] - pal->s2[1]) * t;
+                b = pal->s2[2] + (pal->s3[2] - pal->s2[2]) * t;
+            } else {
+                float t = (v - 0.82f) / 0.18f;
+                r = pal->s3[0] + (pal->s4[0] - pal->s3[0]) * t;
+                g = pal->s3[1] + (pal->s4[1] - pal->s3[1]) * t;
+                b = pal->s3[2] + (pal->s4[2] - pal->s3[2]) * t;
+            }
+
+            // Upper-right sunlit bloom
+            {
+                float dx = (u - 0.78f) * 1.33f;
+                float dy = (v - 0.14f);
+                float d2 = dx * dx + dy * dy;
+                float sun = 1.0f / (1.0f + d2 * 6.5f);
+                r += sun * 78.0f;
+                g += sun * 72.0f;
+                b += sun * 50.0f;
+            }
+
+            // Upper-left airy cloud mist
+            {
+                float dx = (u - 0.18f) * 1.2f;
+                float dy = (v - 0.22f) * 1.6f;
+                float cloud = 1.0f / (1.0f + (dx * dx + dy * dy) * 7.0f);
+                r += cloud * 38.0f;
+                g += cloud * 36.0f;
+                b += cloud * 30.0f;
+            }
+
+            // Soft diagonal aurora/sunbeam rays
+            {
+                float ray1 = sinf((u * 5.2f + v * 2.4f) * 1.4f);
+                if (ray1 > 0.0f) {
+                    float beam = ray1 * ray1 * (1.0f - v * 0.65f) * 20.0f;
+                    r += beam * 0.92f;
+                    g += beam * 0.96f;
+                    b += beam * 0.96f;
+                }
+            }
+
+            // Curved Frutiger Aero horizon arc glow
+            {
+                float hillY = 0.76f + 0.06f * sinf(u * 4.2f - 0.7f);
+                float distH = fabsf(v - hillY);
+                if (distH < 0.20f) {
+                    float glow = 1.0f - (distH / 0.20f);
+                    glow = glow * glow;
+                    r += glow * pal->hillDelta[0];
+                    g += glow * pal->hillDelta[1];
+                    b += glow * pal->hillDelta[2];
+                }
+            }
+
+            int idx = y * w + x;
+            p[idx].r = aeroClampByte(r);
+            p[idx].g = aeroClampByte(g);
+            p[idx].b = aeroClampByte(b);
+            p[idx].a = 0x80;
+        }
+    }
+    gAeroLoadedPalette = gPS5AeroPalette;
+}
+
+void thmRebuildAeroWallpaper(void)
+{
+    if (!gAeroBgTex.Mem)
+        return;
+    rmUnloadTexture(&gAeroBgTex);
+    aeroFillBgTexturePixels();
+}
+
 static void initAeroProceduralTextures(void)
 {
     struct pixel_32 { u8 r, g, b, a; };
@@ -947,90 +1141,7 @@ static void initAeroProceduralTextures(void)
         gAeroBgTex.Delayed = 1;
         gAeroBgTex.Mem = memalign(128, sz);
 
-        if (gAeroBgTex.Mem) {
-            struct pixel_32 *p = (struct pixel_32 *)gAeroBgTex.Mem;
-            for (y = 0; y < h; y++) {
-                float v = (float)y / (float)(h - 1);
-                for (x = 0; x < w; x++) {
-                    float u = (float)x / (float)(w - 1);
-                    float r, g, b;
-
-                    // Multi-stop Frutiger Aero sky -> vibrant cerulean -> PlayStation azure -> spring mint -> deep ocean
-                    if (v < 0.28f) {
-                        float t = v / 0.28f;
-                        r = 98.0f + (32.0f - 98.0f) * t;
-                        g = 204.0f + (168.0f - 204.0f) * t;
-                        b = 255.0f + (244.0f - 255.0f) * t;
-                    } else if (v < 0.58f) {
-                        float t = (v - 0.28f) / 0.30f;
-                        r = 32.0f + (18.0f - 32.0f) * t;
-                        g = 168.0f + (146.0f - 168.0f) * t;
-                        b = 244.0f + (226.0f - 244.0f) * t;
-                    } else if (v < 0.82f) {
-                        float t = (v - 0.58f) / 0.24f;
-                        r = 18.0f + (56.0f - 18.0f) * t;
-                        g = 146.0f + (214.0f - 146.0f) * t;
-                        b = 226.0f + (186.0f - 226.0f) * t;
-                    } else {
-                        float t = (v - 0.82f) / 0.18f;
-                        r = 56.0f + (16.0f - 56.0f) * t;
-                        g = 214.0f + (122.0f - 214.0f) * t;
-                        b = 186.0f + (196.0f - 186.0f) * t;
-                    }
-
-                    // Upper-right sunlit bloom
-                    {
-                        float dx = (u - 0.78f) * 1.33f;
-                        float dy = (v - 0.14f);
-                        float d2 = dx * dx + dy * dy;
-                        float sun = 1.0f / (1.0f + d2 * 6.5f);
-                        r += sun * 82.0f;
-                        g += sun * 76.0f;
-                        b += sun * 46.0f;
-                    }
-
-                    // Upper-left airy cloud mist
-                    {
-                        float dx = (u - 0.18f) * 1.2f;
-                        float dy = (v - 0.22f) * 1.6f;
-                        float cloud = 1.0f / (1.0f + (dx * dx + dy * dy) * 7.0f);
-                        r += cloud * 38.0f;
-                        g += cloud * 36.0f;
-                        b += cloud * 24.0f;
-                    }
-
-                    // Soft diagonal aurora/sunbeam rays
-                    {
-                        float ray1 = sinf((u * 5.2f + v * 2.4f) * 1.4f);
-                        if (ray1 > 0.0f) {
-                            float beam = ray1 * ray1 * (1.0f - v * 0.65f) * 20.0f;
-                            r += beam * 0.85f;
-                            g += beam * 1.00f;
-                            b += beam * 1.00f;
-                        }
-                    }
-
-                    // Frutiger Aero curved spring-mint horizon arc (gentle nature+water glow)
-                    {
-                        float hillY = 0.76f + 0.06f * sinf(u * 4.2f - 0.7f);
-                        float distH = fabsf(v - hillY);
-                        if (distH < 0.20f) {
-                            float glow = 1.0f - (distH / 0.20f);
-                            glow = glow * glow;
-                            r += glow * 26.0f;
-                            g += glow * 44.0f;
-                            b -= glow * 10.0f;
-                        }
-                    }
-
-                    int idx = y * w + x;
-                    p[idx].r = aeroClampByte(r);
-                    p[idx].g = aeroClampByte(g);
-                    p[idx].b = aeroClampByte(b);
-                    p[idx].a = 0x80;
-                }
-            }
-        }
+        aeroFillBgTexturePixels();
     }
 
     // 2. Curved Glossy Gel Highlight Overlay (128x64, neutral 0x80 RGB for exact tinting)
@@ -1700,13 +1811,15 @@ void thmDrawAeroGlassPanelWide(int x, int y, int w, int h, int r, u64 fillColor,
 
 void thmDrawAeroPill(int x, int y, int w, int h, int active)
 {
+    const aero_palette_t *pal = aeroGetPalette();
     int r = h / 2;
     if (r > 14) r = 14;
     if (active) {
-        thmDrawAeroGlow(x + w / 2, y + h / 2, w + 22, h + 18, GS_SETREG_RGBA(0x52, 0xE8, 0xFF, 0x36));
+        thmDrawAeroGlow(x + w / 2, y + h / 2, w + 22, h + 18,
+                        GS_SETREG_RGBA(pal->pillGlow[0], pal->pillGlow[1], pal->pillGlow[2], 0x38));
         thmDrawAeroGlassPanel(x, y, w, h, r,
-                              GS_SETREG_RGBA(0x0C, 0x98, 0xEE, 0x76),
-                              GS_SETREG_RGBA(0xEE, 0xFC, 0xFF, 0x78),
+                              GS_SETREG_RGBA(pal->pillFill[0], pal->pillFill[1], pal->pillFill[2], 0x78),
+                              GS_SETREG_RGBA(pal->pillRim[0], pal->pillRim[1], pal->pillRim[2], 0x7A),
                               0x52);
     } else {
         thmDrawAeroGlassPanel(x, y, w, h, r,
@@ -1786,7 +1899,10 @@ void thmDrawAeroBackground(void)
     float t = (float)guiFrameId * 0.022f;
     int i;
 
+    const aero_palette_t *pal = aeroGetPalette();
     initPS5MaskTextures();
+    if (gAeroLoadedPalette != gPS5AeroPalette)
+        thmRebuildAeroWallpaper();
 
     // 1. Radiant Frutiger Aero sky-aqua-spring horizon wallpaper
     if (gAeroBgTex.Mem) {
@@ -1810,8 +1926,10 @@ void thmDrawAeroBackground(void)
     thmDrawAeroGlow(515, 72, 260, 180, GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x26));
 
     // 4. PlayStation 2000s XMB / Aero undulating silk wave ribbons
-    drawAeroWaveRibbon(245.0f, 18.0f, 4.6f, t * 0.9f, 54, GS_SETREG_RGBA(0xE0, 0xFB, 0xFF, 0x2E));
-    drawAeroWaveRibbon(290.0f, 14.0f, 3.8f, -t * 0.65f + 1.8f, 44, GS_SETREG_RGBA(0x98, 0xFF, 0xDC, 0x26));
+    drawAeroWaveRibbon(245.0f, 18.0f, 4.6f, t * 0.9f, 54,
+                       GS_SETREG_RGBA(pal->wave1[0], pal->wave1[1], pal->wave1[2], 0x2E));
+    drawAeroWaveRibbon(290.0f, 14.0f, 3.8f, -t * 0.65f + 1.8f, 44,
+                       GS_SETREG_RGBA(pal->wave2[0], pal->wave2[1], pal->wave2[2], 0x26));
 
     // 5. Floating glossy Frutiger Aero crystal bubbles
     if (gAeroBubbleTex.Mem) {
@@ -1865,6 +1983,150 @@ void thmDrawAeroBackground(void)
                           gAeroSparkleTex.Width, gAeroSparkleTex.Height,
                           GS_SETREG_RGBA(sparkles[i].r, sparkles[i].g, sparkles[i].b, alpha));
         }
+    }
+}
+
+void thmDrawAeroScreensaver(void)
+{
+    // CRT-Friendly 2000s Frutiger Aero Bubble & Drifting Clock Screensaver
+    // Uses deep nocturnal colors + continuous motion so NO phosphor pixel stays static on CRT TVs!
+    static const struct {
+        float baseX;
+        float baseY;
+        float speedY;
+        float swayAmp;
+        float swayFreq;
+        float phase;
+        int size;
+        int alpha;
+    } ssBubbles[14] = {
+        {  48.0f, 420.0f, 0.34f, 18.0f, 0.014f, 0.1f, 58, 0x52 },
+        { 112.0f, 190.0f, 0.24f, 22.0f, 0.011f, 1.3f, 82, 0x42 },
+        { 178.0f, 340.0f, 0.42f, 15.0f, 0.018f, 2.5f, 36, 0x5A },
+        { 244.0f, 120.0f, 0.28f, 20.0f, 0.012f, 0.7f, 68, 0x4A },
+        { 312.0f, 460.0f, 0.38f, 16.0f, 0.016f, 3.4f, 44, 0x54 },
+        { 378.0f, 260.0f, 0.21f, 24.0f, 0.010f, 4.1f, 92, 0x3C },
+        { 442.0f, 390.0f, 0.36f, 14.0f, 0.019f, 5.2f, 48, 0x50 },
+        { 508.0f, 150.0f, 0.26f, 20.0f, 0.013f, 1.9f, 74, 0x44 },
+        { 572.0f, 310.0f, 0.32f, 16.0f, 0.015f, 2.9f, 52, 0x4E },
+        {  82.0f, 280.0f, 0.48f, 12.0f, 0.022f, 3.8f, 26, 0x5E },
+        { 214.0f, 480.0f, 0.45f, 13.0f, 0.020f, 0.6f, 30, 0x5A },
+        { 348.0f,  90.0f, 0.44f, 11.0f, 0.021f, 4.7f, 28, 0x5C },
+        { 480.0f, 220.0f, 0.40f, 14.0f, 0.017f, 1.5f, 34, 0x56 },
+        { 594.0f, 440.0f, 0.30f, 18.0f, 0.012f, 5.8f, 62, 0x48 },
+    };
+    static int lastClockFrame = -999;
+    static char clockText[16] = "PS2 AERO";
+    static float badgeX = 220.0f;
+    static float badgeY = 190.0f;
+    static float badgeVx = 0.68f;
+    static float badgeVy = 0.44f;
+
+    const aero_palette_t *pal = aeroGetPalette();
+    float t = (float)guiFrameId * 0.016f;
+    int i;
+
+    initPS5MaskTextures();
+
+    // Update PS2 hardware clock at most once per second (never spam CDVD SIF RPC)
+    if (guiFrameId - lastClockFrame >= 60 || guiFrameId < lastClockFrame) {
+        sceCdCLOCK clk;
+        lastClockFrame = guiFrameId;
+        if (sceCdReadClock(&clk) != 0 && clk.stat == 0) {
+            int hh = ((clk.hour >> 4) * 10) + (clk.hour & 0x0F);
+            int mm = ((clk.minute >> 4) * 10) + (clk.minute & 0x0F);
+            int ss = ((clk.second >> 4) * 10) + (clk.second & 0x0F);
+            if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59)
+                snprintf(clockText, sizeof(clockText), "%02d:%02d:%02d", hh, mm, ss);
+        }
+    }
+
+    // 1. Deep CRT-safe nocturnal ocean backdrop
+    rmDrawRectPrecise(0, 0, screenWidth, screenHeight,
+                      GS_SETREG_RGBA(pal->ssDark[0], pal->ssDark[1], pal->ssDark[2], 0x80));
+
+    // 2. Slow drifting ambient underwater caustics (moves continuously across screen)
+    {
+        int g1x = 320 + (int)(sinf(t * 0.45f) * 180.0f);
+        int g1y = 220 + (int)(cosf(t * 0.35f) * 110.0f);
+        int g2x = 320 + (int)(cosf(t * 0.38f + 1.6f) * 190.0f);
+        int g2y = 240 + (int)(sinf(t * 0.42f + 2.4f) * 120.0f);
+        thmDrawAeroGlow(g1x, g1y, 380, 260,
+                        GS_SETREG_RGBA(pal->ssGlow[0], pal->ssGlow[1], pal->ssGlow[2], 0x18));
+        thmDrawAeroGlow(g2x, g2y, 320, 220,
+                        GS_SETREG_RGBA(pal->pillGlow[0], pal->pillGlow[1], pal->pillGlow[2], 0x12));
+    }
+
+    // 3. Soft dim silk wave ribbons
+    drawAeroWaveRibbon(220.0f + sinf(t * 0.3f) * 30.0f, 20.0f, 4.2f, t * 0.7f, 48,
+                       GS_SETREG_RGBA(pal->wave1[0], pal->wave1[1], pal->wave1[2], 0x16));
+    drawAeroWaveRibbon(285.0f + cosf(t * 0.25f) * 28.0f, 16.0f, 3.5f, -t * 0.55f + 2.1f, 40,
+                       GS_SETREG_RGBA(pal->wave2[0], pal->wave2[1], pal->wave2[2], 0x14));
+
+    // 4. 14 floating glossy 2000s soap bubbles
+    if (gAeroBubbleTex.Mem) {
+        int span = screenHeight + 128;
+        for (i = 0; i < 14; i++) {
+            float rawY = ssBubbles[i].baseY - ((float)guiFrameId * ssBubbles[i].speedY);
+            float wrappedY = rawY - floorf(rawY / (float)span) * (float)span;
+            if (wrappedY < 0.0f)
+                wrappedY += (float)span;
+            float cy = wrappedY - 64.0f;
+            float cx = ssBubbles[i].baseX + sinf((float)guiFrameId * ssBubbles[i].swayFreq + ssBubbles[i].phase) * ssBubbles[i].swayAmp;
+            int half = ssBubbles[i].size / 2;
+            int X0 = rmScaleX((int)cx - half);
+            int Y0 = rmScaleY((int)cy - half);
+            int X1 = rmScaleX((int)cx + half);
+            int Y1 = rmScaleY((int)cy + half);
+
+            rmDrawRawQuad(&gAeroBubbleTex, X0, Y0, X1, Y1, 0, 0,
+                          gAeroBubbleTex.Width, gAeroBubbleTex.Height,
+                          GS_SETREG_RGBA(pal->ssBubble[0], pal->ssBubble[1], pal->ssBubble[2], ssBubbles[i].alpha));
+        }
+    }
+
+    // 5. Gentle twinkling Y2K stars drifting smoothly
+    if (gAeroSparkleTex.Mem) {
+        for (i = 0; i < 9; i++) {
+            float fi = (float)i;
+            int sx = 64 + (int)((fi * 61.0f + sinf(t * 0.28f + fi * 1.3f) * 48.0f));
+            int sy = 56 + (int)(fmodf(fi * 47.0f + (float)guiFrameId * 0.14f, 360.0f));
+            float tw = 0.5f + 0.5f * sinf((float)guiFrameId * (0.038f + fi * 0.004f) + fi * 1.7f);
+            int alpha = (int)(10.0f + tw * tw * 64.0f);
+            int half = 7 + (int)(tw * 5.0f);
+            rmDrawRawQuad(&gAeroSparkleTex,
+                          rmScaleX(sx - half), rmScaleY(sy - half),
+                          rmScaleX(sx + half), rmScaleY(sy + half),
+                          0, 0, gAeroSparkleTex.Width, gAeroSparkleTex.Height,
+                          GS_SETREG_RGBA(pal->wave1[0], pal->wave1[1], pal->wave1[2], alpha));
+        }
+    }
+
+    // 6. Smooth DVD-style drifting Aero glass clock + spinning PS2 optical mini-disc (zero static pixels!)
+    {
+        int bw = 206;
+        int bh = 72;
+        badgeX += badgeVx;
+        badgeY += badgeVy;
+        if (badgeX < 44.0f) { badgeX = 44.0f; badgeVx = fabsf(badgeVx); }
+        if (badgeX + bw > (float)(screenWidth - 44)) { badgeX = (float)(screenWidth - 44 - bw); badgeVx = -fabsf(badgeVx); }
+        if (badgeY < 36.0f) { badgeY = 36.0f; badgeVy = fabsf(badgeVy); }
+        if (badgeY + bh > (float)(screenHeight - 40)) { badgeY = (float)(screenHeight - 40 - bh); badgeVy = -fabsf(badgeVy); }
+
+        int bx = (int)badgeX;
+        int by = (int)badgeY;
+        thmDrawAeroGlassPanel(bx, by, bw, bh, 18,
+                              GS_SETREG_RGBA(pal->ssGlow[0], pal->ssGlow[1], pal->ssGlow[2], 0x26),
+                              GS_SETREG_RGBA(pal->pillRim[0], pal->pillRim[1], pal->pillRim[2], 0x42),
+                              0x24);
+        if (gAeroDiscTex.Mem) {
+            rmDrawRotatedPixmap(&gAeroDiscTex, bx + 36, by + bh / 2, 42, 42,
+                                (float)guiFrameId * 0.025f, GS_SETREG_RGBA(0x70, 0x70, 0x70, 0x6C));
+        }
+        fntRenderString(gPS5HeaderFont, bx + 68, by + 26, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, clockText,
+                        AERO_FONT_RGBA(0xD8, 0xF4, 0xFF, 0x6E));
+        fntRenderString(gPS5SmallFont, bx + 68, by + 50, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "PS2 Aero | Any key",
+                        AERO_FONT_RGBA(pal->wave1[0], pal->wave1[1], pal->wave1[2], 0x52));
     }
 }
 
@@ -5264,10 +5526,14 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
 
         if (gPS5SubSel == 7 || gPS5SubSel == 8)
             settingsFocusY = rowY + (cardH / 2);
+        else if (gPS5SubSel == 10)
+            settingsFocusY = rowY + listTop;
+        else if (gPS5SubSel == 11)
+            settingsFocusY = rowY + listTop + rowStep;
         else if (gPS5SubSel == 9)
-            settingsFocusY = rowY + listTop + (7 * rowStep);
+            settingsFocusY = rowY + listTop + (9 * rowStep);
         else
-            settingsFocusY = rowY + listTop + (gPS5SubSel * rowStep);
+            settingsFocusY = rowY + listTop + ((gPS5SubSel + 2) * rowStep);
 
         if (settingsFocusY > 362)
             settingsScrollOffset = settingsFocusY - 362;
@@ -5278,6 +5544,9 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
         // 1. Settings list rows (clipped cleanly between top nav and footer)
         {
             const char *resText = "Standard";
+            const char *ssNames[4] = {"Off", "1 Min", "2 Min", "5 Min"};
+            char themeStr[64];
+            char ssStr[64];
             char valStr[64];
             char selectButtonStr[64];
             char uiSoundStr[64];
@@ -5287,27 +5556,34 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             char controllerStr[96];
             const char *controllerText = "PS2 DualShock 2";
             int rightX = screenWidth - 58;
+            int ssIdx = gPS5Screensaver >= 0 && gPS5Screensaver <= 3 ? gPS5Screensaver : 2;
+
+            snprintf(themeStr, sizeof(themeStr), "< %s >", thmGetAeroPaletteName(gPS5AeroPalette));
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop, "Color Theme", themeStr, gPS5SubSel == 10);
+
+            snprintf(ssStr, sizeof(ssStr), "< %s >  (X: Preview)", ssNames[ssIdx]);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + rowStep, "Bubble Screensaver", ssStr, gPS5SubSel == 11);
 
             if (gPS5TempVMode == 3) resText = "Progressive 480p";
             else if (gPS5TempVMode == 10) resText = "720p";
             else if (gPS5TempVMode == 11) resText = "1080i";
             snprintf(valStr, sizeof(valStr), "< %s >", resText);
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop, "Resolution", valStr, gPS5SubSel == 0);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 2), "Resolution", valStr, gPS5SubSel == 0);
 
             snprintf(selectButtonStr, sizeof(selectButtonStr), "< %s >", gPS5TempSelectButton == KEY_CROSS ? "Cross" : "Circle");
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + rowStep, "Select button", selectButtonStr, gPS5SubSel == 1);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 3), "Select button", selectButtonStr, gPS5SubSel == 1);
 
             snprintf(uiSoundStr, sizeof(uiSoundStr), "< %s >", gPS5TempUISound ? "On" : "Off");
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 2), "UI Sound", uiSoundStr, gPS5SubSel == 2);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 4), "UI Sound", uiSoundStr, gPS5SubSel == 2);
 
             snprintf(showCoverStr, sizeof(showCoverStr), "< %s >", gPS5TempShowCoverImages ? "On" : "Off");
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 3), "Show cover images", showCoverStr, gPS5SubSel == 3);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 5), "Show cover images", showCoverStr, gPS5SubSel == 3);
 
             snprintf(showLogoStr, sizeof(showLogoStr), "< %s >", gPS5TempShowGamesLogo ? "On" : "Off");
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 4), "Show games logo", showLogoStr, gPS5SubSel == 4);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 6), "Show games logo", showLogoStr, gPS5SubSel == 4);
 
             snprintf(sortStr, sizeof(sortStr), "< %s >", gPS5TempSortMode ? "Available games" : "Each letter");
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 5), "Sorting games", sortStr, gPS5SubSel == 5);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 7), "Sorting games", sortStr, gPS5SubSel == 5);
 
             if (gPS5TempControllerType == 1)
                 controllerText = "PS3/PS4 USB";
@@ -5316,9 +5592,9 @@ static void drawPS5Launcher(struct menu_list *menu, struct submenu_list *item, s
             else if (gPS5TempControllerType == 3)
                 controllerText = "Xbox / XInput USB";
             snprintf(controllerStr, sizeof(controllerStr), "< %s >", controllerText);
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 6), "Controller", controllerStr, gPS5SubSel == 6);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 8), "Controller", controllerStr, gPS5SubSel == 6);
 
-            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 7), "Advanced Settings", "Configure >", gPS5SubSel == 9);
+            drawPS5SettingsRow(rowX, rightX, rowY + listTop + (rowStep * 9), "Advanced Settings", "Configure >", gPS5SubSel == 9);
         }
 
         // 2. Quick action Frutiger Aero crystal cards (only draw when visible below top bar)

@@ -182,6 +182,9 @@ void rmDrawRoundedRectWide(int x, int y, int w, int h, int r, u64 color);
 // Frutiger Aero theme helpers (PS2 GS 1:1 color-accurate font modulation & glossy UI)
 #define AERO_FONT_RGBA(r, g, b, a) GS_SETREG_RGBA((((r) + 1) >> 1), (((g) + 1) >> 1), (((b) + 1) >> 1), (a))
 void thmEnsureAeroAssets(void);
+void thmRebuildAeroWallpaper(void);
+const char *thmGetAeroPaletteName(int idx);
+void thmDrawAeroScreensaver(void);
 void thmDrawAeroBackground(void);
 void thmDrawAeroGlassPanel(int x, int y, int w, int h, int r, u64 fillColor, u64 borderColor, int glossAlpha);
 void thmDrawAeroGlassPanelWide(int x, int y, int w, int h, int r, u64 fillColor, u64 borderColor, int glossAlpha);

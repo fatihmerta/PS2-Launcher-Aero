@@ -134,6 +134,9 @@ extern int gEnableNotifications;
 extern int gEnableArt;
 extern int gPS5Mode;
 extern int gPS5UISound;
+extern int gPS5AeroPalette;
+extern int gPS5Screensaver;
+extern int gPS5ScreensaverActive;
 extern int gWideScreen;
 extern int gVMode; // 0 - Auto, 1 - PAL, 2 - NTSC
 extern int gXOff;

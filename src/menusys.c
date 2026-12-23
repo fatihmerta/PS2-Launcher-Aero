@@ -68,6 +68,9 @@ enum GAME_MENU_IDs {
     GAME_DELETE_GAME,
     GAME_PS5_MODE_BASE = 100,
     GAME_PS5_GSM_RESOLUTION = 120,
+    GAME_PS5_VMC_MODE = 121,
+    GAME_PS5_CHEAT_MODE = 122,
+    GAME_PS5_PADEMU_MODE = 123,
 };
 
 #define PS5_SMB_SETTINGS_COUNT 11
@@ -103,11 +106,24 @@ static submenu_list_t *gameMenuCurrent;
 
 static int ps5GameCompatMode;
 static int ps5GameGSMResolution;
+static int ps5GameVMCMode;    // 0=Off, 1=Generic (generic_0), 2=Per-Game (<ID>_0)
+static int ps5GameCheatMode;  // 0=Global, 1=Off, 2=Auto-Enable, 3=Select Cheats
+static int ps5GamePadEmuMode; // 0=Global, 1=Off(DS2), 2=USB, 3=Bluetooth
+static char ps5GameExistingVMC[32];
 extern int gPS5CarouselNavInterrupt;
 
-static const char *ps5GameResolutionNames[] = {"Standard", "720p", "1080i"};
-static const int ps5GameResolutionGSMModes[] = {0, 10, 11};
-#define PS5_GAME_RESOLUTION_COUNT 3
+static const char *ps5GameResolutionNames[] = {"Off (Default)", "NTSC 480i", "PAL 576i", "480p", "576p", "720p", "1080i"};
+static const int ps5GameResolutionGSMModes[] = {0, 0, 2, 6, 7, 10, 11};
+#define PS5_GAME_RESOLUTION_COUNT 7
+
+static const char *ps5GameCompatNames[COMPAT_MODE_COUNT] = {
+    "Accurate Reads (Mode 1)",
+    "Synchronous Mode (Mode 2)",
+    "Unhook Syscalls (Mode 3)",
+    "Skip Videos (Mode 4)",
+    "Emulate DVD-DL (Mode 5)",
+    "Disable IGR (Mode 6)"
+};
 
 extern void rmDrawRoundedRect(int x, int y, int w, int h, int r, u64 color);
 extern void rmDrawRoundedRectWide(int x, int y, int w, int h, int r, u64 color);
@@ -124,25 +140,73 @@ static void ps5GameOptionsLoad(config_set_t *configSet)
     int source = SETTINGS_GLOBAL;
     int enableGSM = 0;
     int gsmMode = 0;
+    int cheatSource = SETTINGS_GLOBAL;
+    int enableCheat = 0;
+    int cheatMode = 0;
+    int padSource = SETTINGS_GLOBAL;
+    int enablePad = 0;
+    int padSettings = 0;
 
     ps5GameCompatMode = 0;
     ps5GameGSMResolution = 0;
+    ps5GameVMCMode = 0;
+    ps5GameCheatMode = 0;
+    ps5GamePadEmuMode = 0;
+    ps5GameExistingVMC[0] = '\0';
 
-    if (configSet != NULL)
-        configGetInt(configSet, CONFIG_ITEM_COMPAT, &ps5GameCompatMode);
+    if (configSet == NULL)
+        return;
 
-    if (configSet != NULL)
-        configGetInt(configSet, CONFIG_ITEM_GSMSOURCE, &source);
-    if (configSet != NULL && source == SETTINGS_PERGAME) {
+    configGetInt(configSet, CONFIG_ITEM_COMPAT, &ps5GameCompatMode);
+
+    // GSM Video Mode
+    configGetInt(configSet, CONFIG_ITEM_GSMSOURCE, &source);
+    if (source == SETTINGS_PERGAME) {
         configGetInt(configSet, CONFIG_ITEM_ENABLEGSM, &enableGSM);
         configGetInt(configSet, CONFIG_ITEM_GSMVMODE, &gsmMode);
         if (enableGSM) {
-            if (gsmMode == 10)
-                ps5GameGSMResolution = 1;
-            else if (gsmMode == 11)
-                ps5GameGSMResolution = 2;
+            int i;
+            for (i = 1; i < PS5_GAME_RESOLUTION_COUNT; i++) {
+                if (ps5GameResolutionGSMModes[i] == gsmMode) {
+                    ps5GameGSMResolution = i;
+                    break;
+                }
+            }
         }
     }
+
+    // Virtual Memory Card (Slot 1)
+    configGetVMC(configSet, ps5GameExistingVMC, sizeof(ps5GameExistingVMC), 0);
+    if (ps5GameExistingVMC[0] != '\0') {
+        if (strcasecmp(ps5GameExistingVMC, "generic_0") == 0)
+            ps5GameVMCMode = 1;
+        else
+            ps5GameVMCMode = 2;
+    }
+
+    // Cheats (PS2RD)
+    configGetInt(configSet, CONFIG_ITEM_CHEATSSOURCE, &cheatSource);
+    if (cheatSource == SETTINGS_PERGAME) {
+        configGetInt(configSet, CONFIG_ITEM_ENABLECHEAT, &enableCheat);
+        configGetInt(configSet, CONFIG_ITEM_CHEATMODE, &cheatMode);
+        if (!enableCheat)
+            ps5GameCheatMode = 1;
+        else
+            ps5GameCheatMode = cheatMode ? 3 : 2;
+    }
+
+    // PADEMU (Wireless / USB Controller)
+#ifdef PADEMU
+    configGetInt(configSet, CONFIG_ITEM_PADEMUSOURCE, &padSource);
+    if (padSource == SETTINGS_PERGAME) {
+        configGetInt(configSet, CONFIG_ITEM_ENABLEPADEMU, &enablePad);
+        configGetInt(configSet, CONFIG_ITEM_PADEMUSETTINGS, &padSettings);
+        if (!enablePad)
+            ps5GamePadEmuMode = 1;
+        else
+            ps5GamePadEmuMode = (padSettings & 0xFF) ? 3 : 2;
+    }
+#endif
 }
 
 static int drawPS5GameIconAndText(int iconId, const char *text, int font, int x, int y, u64 color)
@@ -229,6 +293,30 @@ static void ps5DrawAppLaunchTransition(void)
     }
 }
 
+static void ps5GameOptionsEnsureVMC(item_list_t *support)
+{
+    char vmcName[32];
+
+    if (support == NULL || support->itemCheckVMC == NULL || ps5GameVMCMode == 0)
+        return;
+
+    if (ps5GameVMCMode == 1) {
+        strncpy(vmcName, "generic_0", sizeof(vmcName) - 1);
+    } else if (ps5GameExistingVMC[0] != '\0' && strcasecmp(ps5GameExistingVMC, "generic_0") != 0) {
+        strncpy(vmcName, ps5GameExistingVMC, sizeof(vmcName) - 1);
+    } else if (itemConfigStartup[0] != '\0') {
+        snprintf(vmcName, sizeof(vmcName), "%s_0", itemConfigStartup);
+    } else {
+        strncpy(vmcName, "generic_0", sizeof(vmcName) - 1);
+    }
+    vmcName[sizeof(vmcName) - 1] = '\0';
+
+    // Check if VMC file already exists; if not, create standard 8MB Virtual Memory Card automatically!
+    if (support->itemCheckVMC(support, vmcName, 0) <= 0) {
+        support->itemCheckVMC(support, vmcName, 8);
+    }
+}
+
 static void ps5GameOptionsSave(config_set_t *configSet)
 {
     if (configSet == NULL)
@@ -239,6 +327,7 @@ static void ps5GameOptionsSave(config_set_t *configSet)
     else
         configRemoveKey(configSet, CONFIG_ITEM_COMPAT);
 
+    // GSM Video Mode
     if (ps5GameGSMResolution == 0) {
         configRemoveKey(configSet, CONFIG_ITEM_GSMSOURCE);
         configRemoveKey(configSet, CONFIG_ITEM_ENABLEGSM);
@@ -254,6 +343,60 @@ static void ps5GameOptionsSave(config_set_t *configSet)
         configRemoveKey(configSet, CONFIG_ITEM_GSMYOFFSET);
         configRemoveKey(configSet, CONFIG_ITEM_GSMFIELDFIX);
     }
+
+    // Virtual Memory Card (Slot 1)
+    if (ps5GameVMCMode == 0) {
+        configRemoveVMC(configSet, 0);
+    } else if (ps5GameVMCMode == 1) {
+        configSetVMC(configSet, "generic_0", 0);
+    } else {
+        char vmcName[32];
+        if (ps5GameExistingVMC[0] != '\0' && strcasecmp(ps5GameExistingVMC, "generic_0") != 0)
+            strncpy(vmcName, ps5GameExistingVMC, sizeof(vmcName) - 1);
+        else if (itemConfigStartup[0] != '\0')
+            snprintf(vmcName, sizeof(vmcName), "%s_0", itemConfigStartup);
+        else
+            strncpy(vmcName, "generic_0", sizeof(vmcName) - 1);
+        vmcName[sizeof(vmcName) - 1] = '\0';
+        configSetVMC(configSet, vmcName, 0);
+    }
+
+    // Cheats (PS2RD)
+    if (ps5GameCheatMode == 0) {
+        configRemoveKey(configSet, CONFIG_ITEM_CHEATSSOURCE);
+        configRemoveKey(configSet, CONFIG_ITEM_ENABLECHEAT);
+        configRemoveKey(configSet, CONFIG_ITEM_CHEATMODE);
+    } else {
+        configSetInt(configSet, CONFIG_ITEM_CHEATSSOURCE, SETTINGS_PERGAME);
+        if (ps5GameCheatMode == 1) {
+            configRemoveKey(configSet, CONFIG_ITEM_ENABLECHEAT);
+            configRemoveKey(configSet, CONFIG_ITEM_CHEATMODE);
+        } else {
+            configSetInt(configSet, CONFIG_ITEM_ENABLECHEAT, 1);
+            configSetInt(configSet, CONFIG_ITEM_CHEATMODE, ps5GameCheatMode == 3 ? 1 : 0);
+        }
+    }
+
+    // PADEMU (Wireless / USB Controller)
+#ifdef PADEMU
+    if (ps5GamePadEmuMode == 0) {
+        configRemoveKey(configSet, CONFIG_ITEM_PADEMUSOURCE);
+        configRemoveKey(configSet, CONFIG_ITEM_ENABLEPADEMU);
+        configRemoveKey(configSet, CONFIG_ITEM_PADEMUSETTINGS);
+    } else {
+        configSetInt(configSet, CONFIG_ITEM_PADEMUSOURCE, SETTINGS_PERGAME);
+        if (ps5GamePadEmuMode == 1) {
+            configRemoveKey(configSet, CONFIG_ITEM_ENABLEPADEMU);
+            configRemoveKey(configSet, CONFIG_ITEM_PADEMUSETTINGS);
+        } else if (ps5GamePadEmuMode == 2) {
+            configSetInt(configSet, CONFIG_ITEM_ENABLEPADEMU, 1);
+            configSetInt(configSet, CONFIG_ITEM_PADEMUSETTINGS, (1 << 8) | (1 << 16));
+        } else {
+            configSetInt(configSet, CONFIG_ITEM_ENABLEPADEMU, 1);
+            configSetInt(configSet, CONFIG_ITEM_PADEMUSETTINGS, 1 | (1 << 8) | (1 << 16));
+        }
+    }
+#endif
 
     configSetInt(configSet, CONFIG_ITEM_CONFIGSOURCE, CONFIG_SOURCE_USER);
 }
@@ -448,13 +591,18 @@ void menuInitGameMenu(void)
         submenuDestroy(&gameMenu);
 
     if (gPS5Mode) {
-        submenuAppendItem(&gameMenu, -1, "Resolution", GAME_PS5_GSM_RESOLUTION, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 1", GAME_PS5_MODE_BASE, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 2", GAME_PS5_MODE_BASE + 1, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 3", GAME_PS5_MODE_BASE + 2, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 4", GAME_PS5_MODE_BASE + 3, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 5", GAME_PS5_MODE_BASE + 4, -1);
-        submenuAppendItem(&gameMenu, -1, "Mode 6", GAME_PS5_MODE_BASE + 5, -1);
+        submenuAppendItem(&gameMenu, -1, "GSM Video Mode", GAME_PS5_GSM_RESOLUTION, -1);
+        submenuAppendItem(&gameMenu, -1, "Virtual Memory Card", GAME_PS5_VMC_MODE, -1);
+        submenuAppendItem(&gameMenu, -1, "Cheats (PS2RD)", GAME_PS5_CHEAT_MODE, -1);
+#ifdef PADEMU
+        submenuAppendItem(&gameMenu, -1, "Wireless Pad (PADEMU)", GAME_PS5_PADEMU_MODE, -1);
+#endif
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[0], GAME_PS5_MODE_BASE, -1);
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[1], GAME_PS5_MODE_BASE + 1, -1);
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[2], GAME_PS5_MODE_BASE + 2, -1);
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[3], GAME_PS5_MODE_BASE + 3, -1);
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[4], GAME_PS5_MODE_BASE + 4, -1);
+        submenuAppendItem(&gameMenu, -1, (char *)ps5GameCompatNames[5], GAME_PS5_MODE_BASE + 5, -1);
         gameMenuCurrent = gameMenu;
         return;
     }
@@ -3811,8 +3959,8 @@ void menuHandleInputMenu()
 #endif
             ps5CopySmbSettingsToTemp();
         }
-        if (gPS5SubSel > 9)
-            gPS5SubSel = 9;
+        if (gPS5SubSel > 11)
+            gPS5SubSel = 11;
 
         if (gPS5ControllerLogVisible) {
             ps5UpdateControllerLiveStatus();
@@ -4139,7 +4287,46 @@ void menuHandleInputMenu()
             return;
         }
 
-        if (gPS5SubSel == 0) { // Focus is on Resolution selection line
+        if (gPS5SubSel == 10) { // Focus is on Color Theme (live Frutiger Aero color pack switcher!)
+            if (getKeyOn(KEY_LEFT)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5AeroPalette = (gPS5AeroPalette + 3) % 4;
+                thmRebuildAeroWallpaper();
+            } else if (getKeyOn(KEY_RIGHT)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5AeroPalette = (gPS5AeroPalette + 1) % 4;
+                thmRebuildAeroWallpaper();
+            }
+            if (getKey(KEY_UP)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5SubSel = 7; // Move up to Game Covers card
+            }
+            if (getKey(KEY_DOWN)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5SubSel = 11; // Move down to Bubble Screensaver
+            }
+        } else if (gPS5SubSel == 11) { // Focus is on Bubble Screensaver
+            if (getKeyOn(KEY_LEFT)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5Screensaver = (gPS5Screensaver + 3) % 4;
+            } else if (getKeyOn(KEY_RIGHT)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5Screensaver = (gPS5Screensaver + 1) % 4;
+            } else if (getKeyOn(KEY_CROSS) || getKeyOn(gSelectButton)) {
+                // Instant live preview of the CRT-safe 2000s Bubble Screensaver!
+                sfxPlay(SFX_CONFIRM);
+                gPS5ScreensaverActive = 1;
+                return;
+            }
+            if (getKey(KEY_UP)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5SubSel = 10;
+            }
+            if (getKey(KEY_DOWN)) {
+                sfxPlay(SFX_CURSOR);
+                gPS5SubSel = 0; // Move down to Resolution
+            }
+        } else if (gPS5SubSel == 0) { // Focus is on Resolution selection line
             if (getKeyOn(KEY_LEFT)) {
                 sfxPlay(SFX_CURSOR);
                 if (gPS5TempVMode == 0) gPS5TempVMode = 11;
@@ -4180,7 +4367,7 @@ void menuHandleInputMenu()
             }
             if (getKey(KEY_UP)) {
                 sfxPlay(SFX_CURSOR);
-                gPS5SubSel = 7; // Move up to Game Covers at the top
+                gPS5SubSel = 11; // Move up to Bubble Screensaver
             }
             if (getKey(KEY_DOWN)) {
                 sfxPlay(SFX_CURSOR);
@@ -4307,7 +4494,7 @@ void menuHandleInputMenu()
             }
             if (getKey(KEY_DOWN)) {
                 sfxPlay(SFX_CURSOR);
-                gPS5SubSel = 0;
+                gPS5SubSel = 10;
             }
             if (getKey(KEY_UP)) {
                 sfxPlay(SFX_CURSOR);
@@ -4325,7 +4512,7 @@ void menuHandleInputMenu()
             }
             if (getKey(KEY_DOWN)) {
                 sfxPlay(SFX_CURSOR);
-                gPS5SubSel = 0;
+                gPS5SubSel = 10;
             }
             if (getKey(KEY_UP)) {
                 sfxPlay(SFX_CURSOR);
@@ -4851,6 +5038,34 @@ static const char *ps5GameOptionValue(int menuID, char *buffer, int size)
                 ps5GameGSMResolution = 0;
             snprintf(buffer, size, "%s", ps5GameResolutionNames[ps5GameGSMResolution]);
             break;
+        case GAME_PS5_VMC_MODE:
+            if (ps5GameVMCMode == 1)
+                snprintf(buffer, size, "Generic (8MB)");
+            else if (ps5GameVMCMode == 2)
+                snprintf(buffer, size, "Game VMC (8MB)");
+            else
+                snprintf(buffer, size, "Off (Real MC)");
+            break;
+        case GAME_PS5_CHEAT_MODE:
+            if (ps5GameCheatMode == 1)
+                snprintf(buffer, size, "Off");
+            else if (ps5GameCheatMode == 2)
+                snprintf(buffer, size, "Auto-Enable");
+            else if (ps5GameCheatMode == 3)
+                snprintf(buffer, size, "Select Cheats");
+            else
+                snprintf(buffer, size, "Global");
+            break;
+        case GAME_PS5_PADEMU_MODE:
+            if (ps5GamePadEmuMode == 1)
+                snprintf(buffer, size, "Off (DS2)");
+            else if (ps5GamePadEmuMode == 2)
+                snprintf(buffer, size, "USB (PS3/4/Xbox)");
+            else if (ps5GamePadEmuMode == 3)
+                snprintf(buffer, size, "Bluetooth");
+            else
+                snprintf(buffer, size, "Global");
+            break;
         default:
             buffer[0] = '\0';
             break;
@@ -5024,38 +5239,32 @@ void menuRenderGameMenu()
                               GS_SETREG_RGBA(0xE8, 0xF9, 0xFF, 0x68),
                               GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, 0x7C), 0x30);
 
-        {
-            int resY = listY;
-            int focused = selected == 0;
+        for (index = 0, it = gameMenu; it != NULL; it = it->next, index++) {
+            int y = listY + (index * rowStep);
+            int focused = (index == selected);
             int rowFont = focused ? semiBoldFont : regFont;
-            if (resY >= panelTop + 20 && resY <= panelBottom - 20) {
-                if (focused)
-                    thmDrawAeroPill(48, resY - 16, ps5Width - 96, 32, 1);
-                fntRenderString(rowFont, labelX, resY, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, "Resolution", focused ? focusedColor : rowColor);
-                ps5GameOptionValue(GAME_PS5_GSM_RESOLUTION, value, sizeof(value));
-                {
-                    char resValue[80];
-                    snprintf(resValue, sizeof(resValue), "< %s >", value);
-                    fntRenderString(rowFont, labelX + rowW, resY, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, resValue, focused ? focusedColor : valIdleColor);
-                }
-            }
-        }
-
-        for (index = 0; index < COMPAT_MODE_COUNT; index++) {
-            int y = listY + (index + 1) * rowStep;
-            int focused = selected == index + 1;
-            int enabled = (ps5GameCompatMode & (1 << index)) != 0;
-            u64 text = focused ? focusedColor : rowColor;
-            u64 status = focused ? focusedColor : (enabled ? onIdleColor : valIdleColor);
-            int rowFont = focused ? semiBoldFont : regFont;
+            char valWrap[80];
+            int isOn = 0;
 
             if (y < panelTop + 20 || y > panelBottom - 20)
                 continue;
-            snprintf(value, sizeof(value), "Mode %d", index + 1);
+
+            ps5GameOptionValue(it->item.id, value, sizeof(value));
+            if (strcmp(value, "On") == 0 ||
+                (it->item.id == GAME_PS5_GSM_RESOLUTION && ps5GameGSMResolution > 0) ||
+                (it->item.id == GAME_PS5_VMC_MODE && ps5GameVMCMode > 0) ||
+                (it->item.id == GAME_PS5_CHEAT_MODE && ps5GameCheatMode >= 2) ||
+                (it->item.id == GAME_PS5_PADEMU_MODE && ps5GamePadEmuMode >= 2))
+                isOn = 1;
+
             if (focused)
                 thmDrawAeroPill(48, y - 16, ps5Width - 96, 32, 1);
-            fntRenderString(rowFont, labelX, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, value, text);
-            fntRenderString(rowFont, labelX + rowW, y, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, enabled ? "< On >" : "< Off >", status);
+
+            fntRenderString(rowFont, labelX, y, ALIGN_LEFT | ALIGN_VCENTER, 0, 0, submenuItemGetText(&it->item),
+                            focused ? focusedColor : rowColor);
+            snprintf(valWrap, sizeof(valWrap), "< %s >", value);
+            fntRenderString(rowFont, labelX + rowW, y, ALIGN_RIGHT | ALIGN_VCENTER, 0, 0, valWrap,
+                            focused ? focusedColor : (isOn ? onIdleColor : valIdleColor));
         }
 
         // Bottom Frosted Aero Footer Dock
@@ -5141,6 +5350,27 @@ static void ps5GameOptionChange(int menuID, int direction)
             else if (ps5GameGSMResolution >= PS5_GAME_RESOLUTION_COUNT)
                 ps5GameGSMResolution = 0;
             break;
+        case GAME_PS5_VMC_MODE:
+            ps5GameVMCMode += direction;
+            if (ps5GameVMCMode < 0)
+                ps5GameVMCMode = 2;
+            else if (ps5GameVMCMode > 2)
+                ps5GameVMCMode = 0;
+            break;
+        case GAME_PS5_CHEAT_MODE:
+            ps5GameCheatMode += direction;
+            if (ps5GameCheatMode < 0)
+                ps5GameCheatMode = 3;
+            else if (ps5GameCheatMode > 3)
+                ps5GameCheatMode = 0;
+            break;
+        case GAME_PS5_PADEMU_MODE:
+            ps5GamePadEmuMode += direction;
+            if (ps5GamePadEmuMode < 0)
+                ps5GamePadEmuMode = 3;
+            else if (ps5GamePadEmuMode > 3)
+                ps5GamePadEmuMode = 0;
+            break;
     }
 }
 
@@ -5199,6 +5429,7 @@ void menuHandleInputGameMenu()
             ps5GameOptionChange(menuID, 1);
         } else if (getKeyOn(KEY_CROSS)) {
             sfxPlay(SFX_CONFIRM);
+            ps5GameOptionsEnsureVMC(sourceSupport);
             ps5GameOptionsSave(itemConfig);
             if (sourceSupport != NULL && sourceId >= 0) {
                 if (!(sourceSupport->mode >= BDM_MODE && sourceSupport->mode < ETH_MODE))
@@ -5208,6 +5439,7 @@ void menuHandleInputGameMenu()
             readPads();
         } else if (getKeyOn(KEY_SQUARE)) {
             sfxPlay(SFX_CONFIRM);
+            ps5GameOptionsEnsureVMC(sourceSupport);
             ps5GameOptionsSave(itemConfig);
             menuSaveConfig();
             guiMsgBox(_l(_STR_GAME_SETTINGS_SAVED), 0, NULL);

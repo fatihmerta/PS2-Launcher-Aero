@@ -431,6 +431,9 @@ int gEnableArt;
 int gPS5Mode = 1;
 extern int gPS5ActiveTab;
 int gPS5UISound = 1;
+int gPS5AeroPalette = 0; // 0=Aqua Sky, 1=Sakura Pink, 2=Mint Glass, 3=Sunset Peach
+int gPS5Screensaver = 2; // 0=Off, 1=1 Min, 2=2 Min, 3=5 Min
+int gPS5ScreensaverActive = 0;
 int gPS5ShowCoverImages = 1;
 int gPS5ShowGamesLogo = 1;
 int gPS5SortMode = 1;
@@ -1436,6 +1439,12 @@ static void _loadConfig()
             configGetInt(configOPL, "ps5_show_cover_images", &gPS5ShowCoverImages);
             configGetInt(configOPL, "ps5_show_games_logo", &gPS5ShowGamesLogo);
             configGetInt(configOPL, "ps5_sort_mode", &gPS5SortMode);
+            configGetInt(configOPL, "ps5_aero_palette", &gPS5AeroPalette);
+            if (gPS5AeroPalette < 0 || gPS5AeroPalette > 3)
+                gPS5AeroPalette = 0;
+            configGetInt(configOPL, "ps5_screensaver", &gPS5Screensaver);
+            if (gPS5Screensaver < 0 || gPS5Screensaver > 3)
+                gPS5Screensaver = 2;
 
             if (!(getKeyPressed(KEY_TRIANGLE) && getKeyPressed(KEY_CROSS))) {
                 configGetInt(configOPL, CONFIG_OPL_VMODE, &gVMode);
@@ -1631,6 +1640,8 @@ static void _saveConfig()
         configSetInt(configOPL, "ps5_show_cover_images", gPS5ShowCoverImages);
         configSetInt(configOPL, "ps5_show_games_logo", gPS5ShowGamesLogo);
         configSetInt(configOPL, "ps5_sort_mode", gPS5SortMode);
+        configSetInt(configOPL, "ps5_aero_palette", gPS5AeroPalette);
+        configSetInt(configOPL, "ps5_screensaver", gPS5Screensaver);
         configSetInt(configOPL, CONFIG_OPL_VMODE, gVMode);
         configSetInt(configOPL, CONFIG_OPL_XOFF, gXOff);
         configSetInt(configOPL, CONFIG_OPL_YOFF, gYOff);

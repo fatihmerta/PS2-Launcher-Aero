@@ -1663,28 +1663,50 @@ void guiMainLoop(void)
         bgmStart();
 
     while (!gTerminate) {
+        int ssWakeConsumed = 0;
+
         guiStartFrame();
 
         // Read the pad states to prepare for input processing in the screen handler
         guiReadPads();
 
-        // handle inputs and render screen
-        guiShow();
+        // CRT-safe 2000s Bubble Screensaver idle trigger & clean wake-up
+        if (gPS5Mode) {
+            int busyBg = (gPS5CoverDownloadStatus == PS5_COVER_DOWNLOAD_WIP) || gPS5StoreBusy || gPS5FilesBusy;
+            if (gPS5ScreensaverActive) {
+                if (guiInactiveFrames == 0) {
+                    gPS5ScreensaverActive = 0;
+                    ssWakeConsumed = 1;
+                    sfxPlay(SFX_CURSOR);
+                }
+            } else if (gPS5Screensaver > 0 && !busyBg) {
+                unsigned int limit = (gPS5Screensaver == 1) ? 3600U : ((gPS5Screensaver == 2) ? 7200U : 18000U);
+                if ((unsigned int)guiInactiveFrames >= limit)
+                    gPS5ScreensaverActive = 1;
+            }
+        }
 
-        // Render overlaying gui thingies :)
-        guiDrawOverlays();
+        if (gPS5Mode && gPS5ScreensaverActive) {
+            thmDrawAeroScreensaver();
+        } else {
+            // handle inputs and render screen
+            guiShow();
 
-        if (gEnableNotifications)
-            guiShowNotifications();
+            // Render overlaying gui thingies :)
+            guiDrawOverlays();
+
+            if (gEnableNotifications)
+                guiShowNotifications();
+        }
 
         // handle deferred operations
         guiHandleDeferredOps();
 
         guiEndFrame();
 
-        // if not transiting, handle input
+        // if not transiting and not in/just waking from screensaver, handle input
         // done here so we can use renderman if needed
-        if (!screenHandlerTarget && screenHandler)
+        if (!gPS5ScreensaverActive && !ssWakeConsumed && !screenHandlerTarget && screenHandler)
             screenHandler->handleInput();
 
         if (gFrameHook)
