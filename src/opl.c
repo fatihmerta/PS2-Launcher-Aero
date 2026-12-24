@@ -567,11 +567,13 @@ static config_set_t *ps5LoadLaunchConfig(item_list_t *support, int sourceId, con
 {
     unsigned int frame = 0;
 
+    // Stop and drain detached cover-loading thread & background ISO resolver BEFORE launch IO/deinit!
+    ps5PauseAndDrainAsyncTasks();
+
     playPS5LaunchTransition(title);
 
-    for (frame = 0; frame < 60; frame++) {
-        int alpha = frame < 45 ? 0x80 : (0x80 * (59 - frame)) / 14;
-        drawPS5LaunchLoadingFrame(frame, alpha);
+    for (frame = 0; frame < 45; frame++) {
+        drawPS5LaunchLoadingFrame(frame, 0x80);
         DelayThread(16000);
     }
 
@@ -598,10 +600,13 @@ static void itemExecSelect(struct menu_item *curMenu)
                 extern int gPS5Mode;
                 configSet = gPS5Mode ? ps5LoadLaunchConfig(support, sourceId, submenuItemGetText(&curMenu->current->item)) : menuLoadConfig();
                 if (configSet == NULL) {
+                    ps5ResumeAsyncTasks();
                     guiMsgBox("Could not load game settings.", 0, NULL);
                     return;
                 }
                 support->itemLaunch(support, sourceId, configSet);
+                // Only reached if itemLaunch aborted/returned due to error or user cancel
+                ps5ResumeAsyncTasks();
             }
         } else {
             // If we're trying to enable BDM support we need to enable it for all BDM menu slots.
@@ -3140,6 +3145,9 @@ static void moduleCleanup(opl_io_module_t *mod, int exception, int modeSelected,
 
 void deinit(int exception, int modeSelected)
 {
+    // Stop and drain detached PS5 async texture / ISO resolver tasks before blocking IO or tearing down drivers
+    ps5PauseAndDrainAsyncTasks();
+
     // block all io ops, wait for the ones still running to finish
     ioBlockOps(1);
 

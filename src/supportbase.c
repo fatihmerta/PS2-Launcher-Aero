@@ -469,7 +469,7 @@ int sbReadList(base_game_info_t **list, const char *prefix, int *fsize, int *gam
     return count;
 }
 
-static int sbStartupLooksValid(const char *s)
+int sbStartupLooksValid(const char *s)
 {
     int i;
     if (s == NULL || strlen(s) != GAME_STARTUP_MAX - 1)
@@ -503,22 +503,26 @@ int sbResolveISOStartup(base_game_info_t *game, const char *prefix, const char *
     if (sbStartupLooksValid(game->startup))
         return 0;
 
+    // Clear any stale iso: mount before mounting a new image
+    fileXioUmount("iso:");
+
     snprintf(path, sizeof(path), "%s%s%s%s%s", prefix, game->media == SCECdPS2CD ? "CD" : "DVD", sep, game->name, game->extension);
     MountFD = fileXioMount("iso:", path, FIO_MT_RDONLY);
-    if (MountFD < 0 && sep[0] == '\\') {
+    if (MountFD != 0 && sep[0] == '\\') {
         snprintf(path, sizeof(path), "%s%s/%s%s", prefix, game->media == SCECdPS2CD ? "CD" : "DVD", game->name, game->extension);
         MountFD = fileXioMount("iso:", path, FIO_MT_RDONLY);
     }
-    if (MountFD < 0)
-        return MountFD;
+    if (MountFD != 0)
+        return MountFD < 0 ? MountFD : -MountFD;
 
+    memset(startup, 0, sizeof(startup));
     if (GetStartupExecName("iso:/SYSTEM.CNF;1", startup, GAME_STARTUP_MAX - 1) != 0) {
         fileXioUmount("iso:");
         return -EIO;
     }
 
-    // Uppercase serial ID consistently (e.g. SLUS_209.46)
-    {
+    // Uppercase standard PS2 serial IDs consistently (e.g. SLUS_209.46) while preserving custom ELF names
+    if (sbStartupLooksValid(startup)) {
         int i;
         for (i = 0; startup[i] != '\0'; i++) {
             if (startup[i] >= 'a' && startup[i] <= 'z')

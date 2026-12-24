@@ -165,8 +165,11 @@ const char **thmGetGuiList(void);
 char *thmGetFilePath(int themeID);
 
 extern int gPS5ActiveTab;
+extern volatile int gPS5LaunchingGame;
 void ps5ClearCoverCache(void);
 void ps5RetryMissingCoverCache(void);
+void ps5PauseAndDrainAsyncTasks(void);
+void ps5ResumeAsyncTasks(void);
 void playPS5LaunchTransition(const char *gameTitle);
 void drawPS5LaunchLoadingFrame(unsigned int frame, int alpha);
 int thmGetPS5RegFont(void);

@@ -1672,7 +1672,7 @@ void guiMainLoop(void)
 
         // CRT-safe 2000s Bubble Screensaver idle trigger & clean wake-up
         if (gPS5Mode) {
-            int busyBg = (gPS5CoverDownloadStatus == PS5_COVER_DOWNLOAD_WIP) || gPS5StoreBusy || gPS5FilesBusy;
+            int busyBg = gPS5LaunchingGame || (gPS5CoverDownloadStatus == PS5_COVER_DOWNLOAD_WIP) || gPS5StoreBusy || gPS5FilesBusy;
             if (gPS5ScreensaverActive) {
                 if (guiInactiveFrames == 0) {
                     gPS5ScreensaverActive = 0;

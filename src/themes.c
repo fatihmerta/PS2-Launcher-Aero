@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <kernel.h>
+#include <delaythread.h>
 #include "httpclient.h"
 #include <stdarg.h>
 
@@ -2367,6 +2368,7 @@ typedef struct {
     char devicePrefix[32];
     unsigned int lastCoverFrame;
     unsigned int lastLogoFrame;
+    u8 resolveTried;
 } net_req_t;
 
 #define NET_CACHE_INITIAL_CAPACITY 64
@@ -2382,9 +2384,12 @@ static unsigned int gPS5TextureFrame = 0;
 static int gPS5TextureLoadsThisFrame = 0;
 static unsigned int gPS5CacheGeneration = 1;
 int gPS5CarouselNavInterrupt = 0;
+volatile int gPS5LaunchingGame = 0;
 static item_list_t *gPS5ArtworkResolveList = NULL;
 static int gPS5ArtworkResolveSourceId = -1;
-static int gPS5ArtworkResolveRunning = 0;
+static int gPS5ArtworkResolveCacheIndex = -1;
+static unsigned int gPS5ArtworkResolveGeneration = 0;
+static volatile int gPS5ArtworkResolveRunning = 0;
 static volatile int gPS5ArtworkResolveDirty = 0;
 static volatile int gPS5AsyncTexRunning = 0;
 static volatile int gPS5AsyncTexDone = 0;
@@ -2637,7 +2642,7 @@ static int ps5QueueTextureLoad(net_req_t *entry, int isLogo)
     int *state;
     const char *path;
 
-    if (entry == NULL || gPS5AsyncTexRunning || gPS5AsyncTexDone)
+    if (entry == NULL || gPS5LaunchingGame || gPS5AsyncTexRunning || gPS5AsyncTexDone)
         return 0;
 
     idx = entry - gNetCache;
@@ -3041,10 +3046,12 @@ static void ps5ResolveArtworkStartupTask(void)
 {
     item_list_t *list = gPS5ArtworkResolveList;
     int sourceId = gPS5ArtworkResolveSourceId;
+    int cacheIdx = gPS5ArtworkResolveCacheIndex;
+    unsigned int gen = gPS5ArtworkResolveGeneration;
     base_game_info_t *game;
     char *prefix;
 
-    if (list != NULL && sourceId >= 0 && list->mode == ETH_MODE && list->itemGet != NULL) {
+    if (!gPS5LaunchingGame && list != NULL && sourceId >= 0 && list->mode == ETH_MODE && list->itemGet != NULL) {
         game = (base_game_info_t *)list->itemGet(list, sourceId);
         prefix = list->itemGetPrefix != NULL ? list->itemGetPrefix(list) : NULL;
         if (game != NULL && game->format == GAME_FORMAT_ISO && prefix != NULL && prefix[0] != '\0') {
@@ -3053,24 +3060,63 @@ static void ps5ResolveArtworkStartupTask(void)
         }
     }
 
+    if (gen == gPS5CacheGeneration && cacheIdx >= 0 && cacheIdx < gNetCacheCount)
+        gNetCache[cacheIdx].resolveTried = 1;
+
     gPS5ArtworkResolveList = NULL;
     gPS5ArtworkResolveSourceId = -1;
+    gPS5ArtworkResolveCacheIndex = -1;
     gPS5ArtworkResolveRunning = 0;
 }
 
-static void ps5QueueArtworkStartupResolve(item_list_t *list, int sourceId, const char *startup)
+static void ps5QueueArtworkStartupResolve(item_list_t *list, int sourceId, const char *startup, net_req_t *cacheEntry)
 {
-    if (gPS5ArtworkResolveRunning || gPS5CarouselNavInterrupt > 0)
+    int cacheIdx = -1;
+
+    if (gPS5LaunchingGame || gPS5ArtworkResolveRunning || gPS5CarouselNavInterrupt > 0)
         return;
 
     if (list == NULL || sourceId < 0 || list->mode != ETH_MODE || ps5StartupLooksResolved(startup))
         return;
 
+    if (cacheEntry != NULL) {
+        if (cacheEntry->resolveTried)
+            return;
+        cacheIdx = (int)(cacheEntry - gNetCache);
+        if (cacheIdx < 0 || cacheIdx >= gNetCacheCount)
+            cacheIdx = -1;
+    }
+
     gPS5ArtworkResolveList = list;
     gPS5ArtworkResolveSourceId = sourceId;
+    gPS5ArtworkResolveCacheIndex = cacheIdx;
+    gPS5ArtworkResolveGeneration = gPS5CacheGeneration;
     gPS5ArtworkResolveRunning = 1;
     if (ioPutRequest(IO_CUSTOM_SIMPLEACTION, &ps5ResolveArtworkStartupTask) < 0)
         gPS5ArtworkResolveRunning = 0;
+}
+
+void ps5PauseAndDrainAsyncTasks(void)
+{
+    extern int gPS5ScreensaverActive;
+    int waited = 0;
+
+    gPS5LaunchingGame = 1;
+    gPS5ScreensaverActive = 0;
+
+    // Wait cleanly for detached cover loader thread and IO startup resolver before launching or deinit()
+    while ((gPS5AsyncTexRunning || gPS5ArtworkResolveRunning) && waited < 400) {
+        DelayThread(10000);
+        waited++;
+    }
+
+    if (gPS5AsyncTexDone)
+        ps5CompleteAsyncTextureLoad();
+}
+
+void ps5ResumeAsyncTasks(void)
+{
+    gPS5LaunchingGame = 0;
 }
 
 static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_list_t *currItem, const char *title, int isUnplugged, int allowDeviceProbe)
@@ -3100,9 +3146,9 @@ static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_li
 
     cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
     if (cacheEntry != NULL) {
-        // Always resolve unresolved SMB ISO startup IDs (filename placeholders like "God of War ")
-        if (!ps5StartupLooksResolved(startup))
-            ps5QueueArtworkStartupResolve(list, sourceId, startup);
+        // Resolve unresolved SMB ISO startup IDs at most once per entry (avoid endless mount retries)
+        if (!ps5StartupLooksResolved(startup) && !cacheEntry->resolveTried)
+            ps5QueueArtworkStartupResolve(list, sourceId, startup, cacheEntry);
 
         // If SMB startup ID was just resolved, upgrade cache entry without clearing all other covers!
         if (allowCardDeviceProbe && ps5StartupLooksResolved(startup) && !ps5StartupLooksResolved(cacheEntry->startup)) {
@@ -3122,9 +3168,10 @@ static net_req_t *preparePS5CarouselCardMedia(struct menu_list *menu, submenu_li
     }
 
     if (!isUnplugged && gPS5CarouselNavInterrupt <= 0 && gPS5TextureLoadsThisFrame < PS5_MAX_TEXTURE_LOADS_PER_FRAME) {
-        ps5QueueArtworkStartupResolve(list, sourceId, startup);
         triggerNetFetch(title, startup, prefix, allowCardDeviceProbe);
         cacheEntry = findNetCacheEntryForGame(title, startup, prefix);
+        if (cacheEntry != NULL && !ps5StartupLooksResolved(startup) && !cacheEntry->resolveTried)
+            ps5QueueArtworkStartupResolve(list, sourceId, startup, cacheEntry);
         if (cacheEntry != NULL && cacheEntry->hasTex == 0 && cacheEntry->coverPath[0] != '\0') {
             if (ps5QueueTextureLoad(cacheEntry, 0))
                 gPS5TextureLoadsThisFrame++;
@@ -3900,6 +3947,7 @@ void ps5RetryMissingCoverCache(void)
     int i;
 
     for (i = 0; i < gNetCacheCount; i++) {
+        gNetCache[i].resolveTried = 0;
         if (gNetCache[i].coverPath[0] != '\0' && gNetCache[i].hasTex != 1)
             gNetCache[i].hasTex = 0;
         if (gNetCache[i].logoPath[0] != '\0' && gNetCache[i].hasLogoTex != 1)
@@ -6652,6 +6700,7 @@ void drawPS5LaunchLoadingFrame(unsigned int frame, int alpha)
     int loaderX = (screenWidth - 48 - (loaderSize / 2)) * 4 / rmGetAspectWidth();
     int loaderY = screenHeight - 47;
     float angle = (float)frame * 0.16f;
+    int font = thmGetPS5RegFont();
 
     if (alpha < 0)
         alpha = 0;
@@ -6660,6 +6709,21 @@ void drawPS5LaunchLoadingFrame(unsigned int frame, int alpha)
 
     guiStartFrame();
     thmDrawAeroBackground();
+    if (alpha > 0) {
+        int pillW = 220;
+        int pillH = 38;
+        int pillX = (screenWidth - pillW) / 2;
+        int pillY = (screenHeight - pillH) / 2;
+        thmDrawAeroGlassPanelWide(pillX, pillY, pillW, pillH, 16,
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, (alpha * 0x58) / 0x80),
+                                  GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, (alpha * 0x74) / 0x80),
+                                  (alpha * 0x3C) / 0x80);
+        if (font >= 0) {
+            fntRenderString(font, screenWidth / 2, pillY + pillH / 2,
+                            ALIGN_HCENTER | ALIGN_VCENTER, 0, 0, "Starting game...",
+                            AERO_FONT_RGBA(0x0E, 0x4E, 0x82, alpha));
+        }
+    }
     if (loader != NULL && loader->Mem != NULL && alpha > 0)
         rmDrawRotatedPixmap(loader, loaderX, loaderY, loaderSize, loaderSize, angle, GS_SETREG_RGBA(0xFF, 0xFF, 0xFF, alpha));
     guiEndFrame();

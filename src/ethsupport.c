@@ -623,6 +623,16 @@ static void ethLaunchGame(item_list_t *itemList, int id, config_set_t *configSet
         return;
     }
 
+    // SMB ISO scan defers SYSTEM.CNF reading for speed; ensure real Disc ID / BOOT2 executable is resolved before launch!
+    if (game->format == GAME_FORMAT_ISO && !sbStartupLooksValid(game->startup)) {
+        char altStartup[32];
+        if (sbResolveISOStartup(game, ethPrefix, "\\") < 0 &&
+            configGetStrCopy(configSet, CONFIG_ITEM_ALTSTARTUP, altStartup, sizeof(altStartup)) == 0) {
+            guiMsgBox("Could not read SYSTEM.CNF from SMB ISO.\nCheck ISO file or network share.", 0, NULL);
+            return;
+        }
+    }
+
     char vmc_name[32];
     int vmc_id, size_mcemu_irx = 0;
     smb_vmc_infos_t smb_vmc_infos;
@@ -748,6 +758,10 @@ static void ethLaunchGame(item_list_t *itemList, int id, config_set_t *configSet
 
 static config_set_t *ethGetConfig(item_list_t *itemList, int id)
 {
+    if (ethGames != NULL && id >= 0 && id < ethGameCount &&
+        ethGames[id].format == GAME_FORMAT_ISO && !sbStartupLooksValid(ethGames[id].startup)) {
+        sbResolveISOStartup(&ethGames[id], ethPrefix, "\\");
+    }
     return sbPopulateConfig(&ethGames[id], ethPrefix, "\\");
 }
 

@@ -5429,6 +5429,7 @@ void menuHandleInputGameMenu()
             ps5GameOptionChange(menuID, 1);
         } else if (getKeyOn(KEY_CROSS)) {
             sfxPlay(SFX_CONFIRM);
+            ps5PauseAndDrainAsyncTasks();
             ps5GameOptionsEnsureVMC(sourceSupport);
             ps5GameOptionsSave(itemConfig);
             if (sourceSupport != NULL && sourceId >= 0) {
@@ -5436,6 +5437,7 @@ void menuHandleInputGameMenu()
                     ps5DrawLaunchLoadingTransition();
                 sourceSupport->itemLaunch(sourceSupport, sourceId, itemConfig);
             }
+            ps5ResumeAsyncTasks();
             readPads();
         } else if (getKeyOn(KEY_SQUARE)) {
             sfxPlay(SFX_CONFIRM);
