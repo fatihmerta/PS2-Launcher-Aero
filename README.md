@@ -1,146 +1,92 @@
-# PS2 Launcher
+# PS2 Launcher Aero
 
-A modern PlayStation 2 game launcher focused on delivering a cleaner, faster, and more console-like experience - Designed for real PS2 hardware
+**PlayStation 2** için **Frutiger Aero / 2000'ler PlayStation** estetiğinde yeniden tasarlanmış, **4:3 tüplü (CRT) ve LCD televizyonlar** için optimize edilmiş oyun & homebrew başlatıcısı (`PS2L.ELF`).
 
-<img width="1920" height="1080" alt="v5_release" src="https://github.com/user-attachments/assets/981a624e-ab9c-450c-96cb-65e3e7d5c254" />
+> *A bright 2000s **Frutiger Aero** fork of [PS2-Launcher](https://github.com/Irfanlesnar/PS2-Launcher) (based on [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader)) built for real PlayStation 2 hardware & 4:3 CRT/LCD TVs.*
 
-### About
-- **PS2 Launcher**
-    - Games tab shows list of all games from all connected source in one place
-    - Apps tab helps to
-        - Launch ELF files
-        - Launch PS1 games
-    - Settings tab helps to
-        - Download covers
-        - SMB setup
-        - Launcher modifications
+---
 
-- **Supported Devices**
-    - USB FAT32
-    - USB exFAT
-    - USB HDD FAT32
-    - USB HDD exFAT
-    - MX4SIO
-    - Internal HDD APA
-    - Internal HDD exFAT GPT/MBR
-    - SMB
-    - MMCE
+## Ne İşe Yarar? / What Is This?
 
-- **Virtual Multitap support for up to 4 players without a physical multitap**
-    - Player 1 → PS2 Port 1
-    - Player 2 → PS2 Port 2
-    - Player 3 → USB Port 1
-    - Player 4 → USB Port 2
-  
-  For best compatibility, connect all required controllers before launching the game.
+Gerçek PlayStation 2 konsolunda **USB**, **MX4SIO**, **Dahili HDD (APA/exFAT)** ve **SMB (Ağ Paylaşımı)** üzerindeki PS2 oyunlarını, `.ELF` homebrew uygulamalarını ve dosyalarını tek bir parlak, okunaklı, 2000'ler nostaljisi taşıyan arayüzden yönetip çalıştırmanı sağlar.
 
-- **Advanced controller support**
-    - PS5 DualSense controller
-    - PS4 DualShock 4 controller
-    - PS3 DualShock 3 controller
-    - Xbox series s controller
-    - Xbox one controller
-    - Xbox 360 controller
-    - Steam controller 2026
-    - Shanwan PS3 Clone Controller
-    - ANT Esports GP300 Pro V2 Wireless Controller
-    - Flydigi Apex Wireless controller
-    - If you have any controller you want to connect to PS2, Message me on Instagram we can make them work on PS2
- 
-  Controller behavior
-    - PS2 port 1 connected with PS2 controller
-        - PS2 port 1 controller plays as player 1
-    - PS2 port 1 and PS2 port 2 connected with PS2 controller
-        -  PS2 port 1 controller plays as player 1
-        -  PS2 port 2 controller plays as player 2
-    - 2 PS2 controllers and 1 USB controller
-        - PS2 port 1 controller plays as player 1
-        - PS2 port 2 controller plays as player 2
-        - USB controller plays as player 3 (any port)
-    - 2 PS2 controllers and 2 USB controllers
-        - PS2 port 1 controller plays as player 1
-        - PS2 port 2 controller plays as player 2
-        - USB port 1 controller plays as player 3
-        - USB port 2 controller plays as player 4
-    - Important Note
-        - If you connected PS2 controller on PS2 port 1 and USB controller on USB port (any port) then try playing a single player game USB controller will not work because it will be assigned as player 2 but game expects player 1 to be played so here PS2 controller should be used
-        - If you want to play single player game with USB controller then disconnect PS2 controllers and have 1 USB controller connected (any port) then launch the game. So now USB controller will be player 1
- 
-- **Game Options**
-    - Resolutions
-        - Standard
-        - 720p
-        - 1080i
-        - NTSC
-        - NTSC Non-Interlaced
-        - PAL
-        - PAL Non-Interlaced
-        - PAL @ 60Hz
-        - PAL @ 60Hz Non-Interlaced
-        - PS1 NTSC – HDTV 480p @ 60Hz
-        - PS1 PAL – HDTV 576p @ 50Hz
-        - HDTV 480p @ 60Hz
-        - HDTV 576p @ 50Hz
-        - VGA 640×480p @ 60/72/75/85Hz
-        - VGA 640×960i @ 60Hz
-        - VGA 800×600p @ 56/60/72/75/85Hz
-        - VGA 1024×768p @ 60/70/75/85Hz
-        - VGA 1280×1024p @ 60/75Hz 
-    - Virtual Memory Card (VMC) 
-    - PS2RD `.cht` Cheat Engine 
-    - Language option for games
- 
-- **Files Tab**
-  - Access and manage connected storage devices directly from PS2 Launcher.
-  - Copy and paste files
-  - Delete files
-  - Launch games
-  - Launch ELF files
-  - Manage files across supported storage devices
- 
-- **Connected Controller Count**
-  - The UI now shows the number of currently connected controllers.
+---
 
-- **In Game Return (IGR)**
-    - Set IGR path on settings
-    - Hold SELECT for 7–10 seconds while playing the game to return to the PS2 launcher
+## Öne Çıkan Özellikler
 
-- **PS2 Launcher Manager [Website]**
-    - [PS2-Launcher-Manager](https://irfanlesnar.github.io/PS2-Launcher-Manager/) - You can download game covers here if you don't have internet on PS2
+### 1. Frutiger Aero Arayüz & 4 Renk Paketi
+- **4:3 TV Dostu Düzen:** Büyük, okunaklı fontlar, güvenli ekran kenar boşlukları (`overscan` uyumlu), yarı saydam cam paneller, yüzen sabun baloncukları, dönen PS2 diski ve parlayan Y2K yıldızları.
+- **4 Canlı Renk Paketi** (*Settings → Color Theme* üzerinden anında önizleme + kalıcı kayıt):
+  - **Aqua Sky** — Klasik mavi-turkuaz Frutiger Aero
+  - **Sakura Pink** — Pembe, lila ve inci beyazı (*Y2K / Fruity Girl Aero*)
+  - **Mint Glass** — Nane yeşili ve buz cam
+  - **Sunset Peach** — Şeftali-mercan 2000'ler gün batımı
 
+### 2. Gerçek Dikey PS2 DVD Kutuları & Eksiksiz Kapak Desteği
+- Oyun kapakları kareye kırpılmadan **tam dikey PS2 DVD kutusu** formunda kristal kılıf çerçevesiyle gösterilir.
+- **PNG ve JPEG (`.png`, `.jpg`, `.jpeg`)** kapakları otomatik çözer, yüksek çözünürlüklü kapakları PS2 VRAM'ine uygun şekilde keskinliğini koruyarak ölçekler.
+- **SMB ISO Otomatik Disc ID Okuma:** Dosya adı `SLUS_XXX.XX.` ile başlamayan SMB ISO oyunlarının `SYSTEM.CNF` dosyasını okuyup gerçek oyun ID'sini bulur.
+- **Çalışan Kapak İndirici (*Settings → Game Covers*):** Eksik kapakları ve logoları doğrudan PS2 üzerinden indirir; aktif SMB bağlantısını kesmez.
 
-### Download
-- **Latest Release:** [PS2 Launcher 5.0.0](https://github.com/Irfanlesnar/PS2-Launcher/releases/tag/v5.0.0)
-- **All Releases:** [GitHub Releases](https://github.com/Irfanlesnar/PS2-Launcher/releases)
+### 3. 2000'ler Baloncuklu Ekran Koruyucu (CRT Dostu)
+- *Settings → Bubble Screensaver* (`Off / 1 Min / 2 Min / 5 Min` ve `×` ile anında önizleme).
+- Tüplü televizyonlarda ekran yanmasını önlemek için koyu gece cam tonuna geçer; 14 yüzen sabun baloncuğu, süzülen yıldızlar ve sürekli hareket eden dönen PS2 diski + canlı PS2 saatini gösterir.
 
+### 4. Dahili PS2 Homebrew Store (SMB'ye Doğrudan Kurulum)
+- **Apps** sekmesinde SMB bağlıyken **`△ Homebrew Store`** ile açılır *(SMB bağlı değilse devre dışı kalır)*.
+- Resmi [ps2homebrewstore.com](https://ps2homebrewstore.com/) deposundan **16 paket** (Apollo Save Tool, wLaunchELF R3Z, GSM, SMS Media Player, NHDDL, OPL 1.2.0 Beta, PicoDrive, DKWDRV, Super Mario 64 PS2, Hermes, Memory Card Annihilator, ESR, PS2Link, OSDMenu, PowerOff, Reboot) düz HTTP üzerinden canlı ilerleme çubuğuyla indirilir ve `.psu` paketleri otomatik olarak `smb0:APPS\` klasörüne çıkarılır.
 
-### Credits
-- Project Creator
-    - **Irfan Ahamed S** [@irfanmatheena](https://instagram.com/irfanmatheena)
+### 5. Dahili Dosya Yöneticisi (`Files` Sekmesi)
+- `mc0:`, `mc1:`, `mass0:`–`mass4:`, `pfs0:` ve `smb0:` bölümlerinde gezinme.
+- **Kopyala, Kes/Taşı, Yapıştır (ilerleme çubuklu), Yeni Klasör, Yeniden Adlandır, Sil** ve doğrudan **`.ELF` çalıştırma**.
 
-- Based On
-    - PS2 Launcher is based on [Open PS2 Loader (OPL)](https://github.com/ps2homebrew/Open-PS2-Loader). Special thanks to the OPL developers and contributors.
+### 6. Oyun Bazlı Hızlı Ayarlar (`△ Options`)
+Her oyun için ayrı ayrı `CFG/<OyunID>.cfg` dosyasına kaydedilen gerçek çekirdek ayarları:
+- **GSM Video Mode:** `Off / NTSC 480i / PAL 576i / 480p / 576p / 720p / 1080i`
+- **Virtual Memory Card (VMC Slot 1):** `Off / Generic (8MB) / Game VMC (8MB)` — yoksa 8 MB sanal kartı otomatik oluşturur
+- **Cheats (PS2RD):** `Global / Off / Auto-Enable / Select Cheats`
+- **Wireless Pad (PADEMU):** `Global / Off (DS2) / USB (PS3/4/Xbox) / Bluetooth`
+- **Uyumluluk Modları (Mode 1–6):** Accurate Reads, Synchronous Mode, Unhook Syscalls, Skip Videos, Emulate DVD-DL, Disable IGR
 
-- Acknowledgements
-    - Game icon images are from [PSBBN Database](https://github.com/CosmicScale/psbbn-art-database)
-    - Game logos & background images done by [playnerd.k](https://www.instagram.com/playnerd.k/)
-    - Testing for compatibility, and performance are done by
-        - playnerd.k / Instagram
-        - eliminator1403 / Discord
-        - PhilRoll / @PhilRoll
-        - J013k / @J013k
-        - pkerga / @pkerga
-        - MaranelN9 / @MaranelN9
-        - itz_gaboox / Instagram
-    - Check out everyone helped to make this project at [credits](https://github.com/Irfanlesnar/PS2-Launcher/blob/main/CREDITS.md)
+### 7. Geniş Kontrolcü & Depolama Desteği
+- **Kontrolcüler:** PS2 DualShock 2, PS3/PS4/PS5 USB & Bluetooth, **Xbox One / Xbox 360 / XInput Kablosuz adaptör** desteği (hem menüde hem oyun içi PADEMU'da).
+- **Depolama:** USB (FAT32 / exFAT), MX4SIO, Dahili HDD (APA & exFAT GPT/MBR), SMB Ağ Paylaşımı.
 
-### Disclaimer
-This software is intended for use with legally owned games, backups, and homebrew software.
+---
 
+## Kurulum / Installation
 
-Made with passion for the PlayStation 2 community.
+1. **[Releases](https://github.com/fatihmerta/PS2-Launcher-Aero/releases/latest)** sayfasından **`PS2L.ELF`** dosyasını indir.
+2. Dosyayı USB belleğine veya Memory Card'ına (`mc0:/APPS/PS2L.ELF` ya da `mc0:/BOOT/` vb.) kopyala.
+3. PS2'nde **wLaunchELF** veya **FreeMcBoot / Fortuna / PS2BBL** menüsünden **`PS2L.ELF`** dosyasını çalıştır.
+4. *(İsteğe bağlı)* **Settings → SMB Settings** üzerinden bilgisayarındaki SMB paylaşımını bağla, **Color Theme** ile beğendiğin renk paketini seç ve `□` ile kaydet.
 
-### Donations (Optional) - Helps me to contribute actively
-<a href='https://ko-fi.com/P5C821SP5N' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi2.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
+---
 
-© Irfan Ahamed S
+## Temel Kontroller
+
+| Tuş | İşlev |
+| --- | --- |
+| `L1` / `R1` | Sekmeler arası geçiş (**Games \| Apps \| Files \| Settings**) |
+| `◀` / `▶` | Oyunlar arasında gezinme / ayar değiştirme |
+| `▲` / `▼` | Harf filtresi / listede gezinme |
+| `×` | Oyunu / Uygulamayı / Klasörü aç |
+| `△` | **Games:** Oyun Ayarları • **Apps:** Homebrew Store (SMB) • **Files:** Dosya İşlemleri |
+| `□` | Listeyi yenile / Ayarları kaydet |
+| `○` | Geri / İptal |
+| `START` | Gelişmiş PS2 Loader Ayarları |
+
+---
+
+## Kaynaktan Derleme / Building from Source
+
+Bu depo GitHub Actions (`.github/workflows/build.yml`) üzerinden `ghcr.io/ps2homebrew/ps2homebrew:main` Docker imajıyla `PS2L.ELF` dosyasını otomatik olarak derler.
+
+---
+
+## Teşekkürler / Credits
+
+- **[Irfanlesnar / PS2-Launcher](https://github.com/Irfanlesnar/PS2-Launcher)** — Temel PS2 Launcher projesi
+- **[ps2homebrew / Open-PS2-Loader](https://github.com/ps2homebrew/Open-PS2-Loader)** — Çekirdek PS2 yükleyici, GSM, VMC, PADEMU ve PS2SDK ekosistemi
+- **[PS2 Homebrew Store](https://ps2homebrewstore.com/)** — Dahili mağazadaki resmi `.psu` paket deposu
+- **[nothings/stb](https://github.com/nothings/stb)** — Gömülü `stb_image.h` JPEG çözücü
